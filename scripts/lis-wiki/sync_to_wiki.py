@@ -43,6 +43,7 @@ DEFAULT_JOURNALS_LIST = Path(__file__).resolve().parent / "journals_list.yaml"
 DEFAULT_SUMMARY_JOURNALS_LIST = (
     Path(__file__).resolve().parent / "journals_summary_list.yaml"
 )
+DEFAULT_EXCLUDE_IDS = Path(__file__).resolve().parent / "exclude_ids.txt"
 
 # 与 paper-pdf-summary 共用 safe_article_id，保证暂存文件名与同步脚本一致
 _PAPER_SUMMARY_DIR = PROJECT_ROOT / "scripts" / "paper-pdf-summary"
@@ -112,6 +113,7 @@ class SyncConfig:
     backfill_batch_size: int
     delete_source: bool
     enabled: bool
+    exclude_ids: Tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> "SyncConfig":
@@ -149,9 +151,13 @@ class SyncConfig:
             anchor_date=anchor,
             daily_limit=max(1, daily_limit),
             backfill_batch_size=max(1, backfill_batch),
-            delete_source=_bool_env("SYNC_DELETE_SOURCE_AFTER_SUCCESS", True),
-            enabled=_bool_env("SYNC_ENABLED", True),
-        )
+        delete_source=_bool_env("SYNC_DELETE_SOURCE_AFTER_SUCCESS", True),
+        enabled=_bool_env("SYNC_ENABLED", True),
+        exclude_ids=load_exclude_ids(
+            path_env("EXCLUDE_IDS_PATH", DEFAULT_EXCLUDE_IDS),
+            os.getenv("EXCLUDE_ARTICLE_IDS"),
+        ),
+    )
 
 
 def _bool_env(name: str, default: bool) -> bool:
@@ -190,6 +196,31 @@ def load_journal_whitelist(path: Path) -> List[str]:
     if not names:
         raise ValueError(f"期刊白名单为空: {path}")
     return names
+
+
+def load_exclude_ids(path: Path, env_raw: Optional[str] = None) -> Tuple[str, ...]:
+    """加载永久排除的 article_id 黑名单（文件 + 环境变量取并集）。
+
+    文件每行一个 ID，`#` 开头为注释；环境变量 EXCLUDE_ARTICLE_IDS 为逗号分隔。
+    命中黑名单的文章在每日同步与历史补录中一律跳过，不再写入 article_tasks。
+    """
+    ids: List[str] = []
+
+    def _add(value: object) -> None:
+        text = str(value).strip()
+        if text and text not in ids:
+            ids.append(text)
+
+    if path.is_file():
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            _add(line)
+    if env_raw:
+        for part in env_raw.split(","):
+            _add(part)
+    return tuple(ids)
 
 
 @dataclass(frozen=True)
@@ -759,6 +790,10 @@ def sync_daily(
                         raise ValueError(f"上游 articles 中不存在 ID={pdf_path.stem}")
 
                     article_id = str(row["id"]).strip()
+                    if article_id in cfg.exclude_ids:
+                        stats["skipped"] += 1
+                        log.info("跳过黑名单文章 article_id=%s", article_id)
+                        continue
                     if safe_article_id(article_id) != pdf_path.stem:
                         raise ValueError(
                             f"暂存文件名 {pdf_path.stem!r} 与上游 ID 安全名 "
@@ -863,6 +898,10 @@ def sync_backfill(
                 stats["scanned"] += 1
                 try:
                     article_id = str(row["id"]).strip()
+                    if article_id in cfg.exclude_ids:
+                        stats["skipped"] += 1
+                        log.info("跳过黑名单文章 article_id=%s", article_id)
+                        continue
                     entry = index.get(safe_article_id(article_id))
                     if entry is None:
                         pdf_path = None
