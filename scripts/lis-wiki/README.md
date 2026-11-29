@@ -155,9 +155,16 @@ cp .env.example .env
 ```cron
 30 10 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py >> sync.log 2>&1
 0 12 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py >> sync.log 2>&1
+0 13 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py --backfill-history >> sync.log 2>&1
 ```
 
 12:00 的重复执行是幂等的，并会继续补扫当天以及之前仍未清空的 daily 目录。
+
+13:00 的 `--backfill-history` 用于兜底：每日增量同步只处理有暂存 PDF 的文章，
+命中白名单但尚未下载 PDF 的新增文章不会被每日任务迁移。该任务全量扫描同步集合，
+把这类文章以 `status='awaiting_pdf'`（`pdf_filename=NULL`）补入库，保证没有遗漏。
+它幂等、耗时极短（约 0.1s），已入库无变化的记录会被跳过。请避免与 LIS-WIKI 的
+`download_history_pdfs.py` 同时运行（两者无共享锁，重叠时同一目标文件可能被覆盖）。
 
 ## 状态与字段保护
 
