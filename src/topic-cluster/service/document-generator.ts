@@ -6,6 +6,7 @@
  * 并在 cluster_topic_documents 记一行元数据（版本号按主题递增）。
  *
  * 内容哈希用于幂等：同一主题内容没有实质变化时不会重复产出文件。
+ * 每个主题只保留最近若干份，生成新版本时自动清理超出的旧版本（含磁盘文件）。
  */
 
 import { createHash } from 'node:crypto';
@@ -17,8 +18,10 @@ import type { ClusterTopicDocumentsSelection } from '../../db.js';
 import { CLUSTER_CONFIG } from '../config.js';
 import { getTopicDetail, type TopicDetail } from '../query.js';
 import {
+  deleteTopicDocument,
   getLatestTopicDocument,
   insertTopicDocument,
+  listTopicDocuments,
 } from '../repo/documents.js';
 import { renderClusterDocumentHtml } from '../document-renderer.js';
 
@@ -27,11 +30,44 @@ const log = logger.child({ module: 'topic-cluster/document-generator' });
 // 渲染模板版本：模板/样式变化时递增，使旧文件在下次生成时被新版本取代。
 const DOCUMENT_RENDERER_VERSION = 3;
 
+// 每个主题最多保留的历史版本数；超出部分在下次生成新版本时自动清理。
+const MAX_DOCUMENTS_PER_TOPIC = 10;
+
 // 必须为绝对路径：写文件与 res.sendFile 都在此基础上定位。
 const DOCUMENTS_DIR = path.resolve(path.dirname(config.databasePath), 'cluster-documents');
 
 export function getTopicDocumentFilePath(filename: string): string {
   return path.join(DOCUMENTS_DIR, path.basename(filename));
+}
+
+/**
+ * 清理该主题超出保留上限的旧版本：按版本号从新到旧保留前 N 份。
+ * 同时删除磁盘 HTML 与元数据行，避免留下孤儿文件。
+ */
+async function pruneTopicDocuments(topicId: number): Promise<number> {
+  const documents = await listTopicDocuments(topicId);
+  const stale = documents.slice(MAX_DOCUMENTS_PER_TOPIC);
+  for (const doc of stale) {
+    fs.rmSync(getTopicDocumentFilePath(doc.filename), { force: true });
+    await deleteTopicDocument(doc.id);
+  }
+  if (stale.length > 0) {
+    log.info(
+      { topicId, removed: stale.length, kept: MAX_DOCUMENTS_PER_TOPIC },
+      '已清理超出保留上限的旧版本文件'
+    );
+  }
+  return stale.length;
+}
+
+/** 清理失败不影响生成结果，仅记录日志。 */
+async function pruneTopicDocumentsSafely(topicId: number): Promise<void> {
+  try {
+    await pruneTopicDocuments(topicId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log.warn({ topicId, error: message }, '旧版本文件清理失败');
+  }
 }
 
 export interface DocumentGenerationSummary {
@@ -70,7 +106,11 @@ export async function generateTopicDocument(
 
   const contentHash = computeContentHash(detail);
   const latest = await getLatestTopicDocument(topicId);
-  if (latest && latest.content_hash === contentHash) return null;
+  if (latest && latest.content_hash === contentHash) {
+    // 内容未变化也借这次调用收敛存量：下次生成时把超限旧版本清掉。
+    await pruneTopicDocumentsSafely(topicId);
+    return null;
+  }
 
   // 版本号：主版本号随「主题自动更新」递增并把次版本归零；
   // 手动生成只递增次版本号（v1.0 → v1.1 → v1.2；下次自动 → v2.0）。
@@ -109,6 +149,9 @@ export async function generateTopicDocument(
     sizeBytes: Buffer.byteLength(html, 'utf-8'),
     contentHash,
   });
+
+  // 新版本已落库后再裁剪旧版本。
+  await pruneTopicDocumentsSafely(topicId);
 
   return {
     id,
