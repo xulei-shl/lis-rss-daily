@@ -11,8 +11,11 @@ import {
   RUN_STATUS_LABELS
 } from './utils.js';
 
+// 日志列表最多展示最近 8 条，更早的记录不渲染
+const MAX_RUN_LOG_ROWS = 8;
+
 export function renderRunLogs(detail) {
-  const logs = detail.runLogs || [];
+  const logs = (detail.runLogs || []).slice(0, MAX_RUN_LOG_ROWS);
   const latestRun = logs.length > 0 ? logs[0] : null;
 
   let statusCls = 'idle';

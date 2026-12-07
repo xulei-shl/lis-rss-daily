@@ -381,8 +381,14 @@ function setActiveTocItem(aside, targetId) {
     ) {
       const containerRect = scrollContainer.getBoundingClientRect();
       const linkRect = activeLink.getBoundingClientRect();
-      if (linkRect.top < containerRect.top + 12 || linkRect.bottom > containerRect.bottom - 12) {
-        activeLink.scrollIntoView({ block: 'nearest' });
+      // 只滚动侧栏列表自身。用 scrollIntoView 会把整个页面一起滚动，
+      // 导致页尾（如展开的运行日志）被反复拉回上方、滚不到底。
+      const topGap = linkRect.top - containerRect.top;
+      const bottomGap = linkRect.bottom - containerRect.bottom;
+      if (topGap < 12) {
+        scrollContainer.scrollTop += topGap - 12;
+      } else if (bottomGap > -12) {
+        scrollContainer.scrollTop += bottomGap + 12;
       }
     }
   }
