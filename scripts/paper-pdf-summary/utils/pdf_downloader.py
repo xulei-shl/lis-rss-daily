@@ -65,6 +65,37 @@ def get_download_scripts_priority(config: Dict) -> List[str]:
     return result
 
 
+def build_search_keyword(script_path: str, keyword: str) -> str:
+    """
+    根据下载脚本构造实际检索词
+
+    仅 CNKI 脚本：检索词含 *、+、- 等特殊符号时，用半角单引号包裹，
+    避免特殊符号被检索框当成运算符。例如 8-姜酚 -> '8-姜酚'。
+    其他脚本（万方、哲社科）直接返回原检索词。
+
+    Args:
+        script_path: 下载脚本路径
+        keyword: 原始检索关键词（文章标题）
+
+    Returns:
+        实际传给下载脚本的检索词
+    """
+    if not keyword:
+        return keyword
+
+    script_name = Path(script_path).name.lower()
+    if 'cnki' not in script_name:
+        return keyword
+
+    if any(ch in keyword for ch in '*+-'):
+        stripped = keyword.strip()
+        if len(stripped) >= 2 and stripped[0] == "'" and stripped[-1] == "'":
+            return keyword
+        return f"'{keyword}'"
+
+    return keyword
+
+
 def create_download_directory(download_root: str, date: str) -> Path:
     """
     创建当日下载目录
@@ -100,8 +131,10 @@ def call_download_script(script_path: str, keyword: str, output_dir: str, max_re
         print(f"[ERROR] 下载脚本不存在: {script_path}")
         return None
 
+    search_keyword = build_search_keyword(str(script_path), keyword)
+
     print(f"[INFO] 调用下载脚本: {script_path.name}")
-    print(f"[INFO] 检索关键词: {keyword}")
+    print(f"[INFO] 检索关键词: {search_keyword}")
     print(f"[INFO] 输出目录: {output_dir}")
 
     # 设置环境变量，传递输出目录
@@ -112,9 +145,9 @@ def call_download_script(script_path: str, keyword: str, output_dir: str, max_re
         # 调用脚本（不传递 max_retries，由脚本内部处理重试）
         # Windows 下没有 xvfb-run，直接调用 Python
         if platform.system() == 'Windows':
-            cmd = [sys.executable, str(script_path), keyword]
+            cmd = [sys.executable, str(script_path), search_keyword]
         else:
-            cmd = ["xvfb-run", "-a", sys.executable, str(script_path), keyword]
+            cmd = ["xvfb-run", "-a", sys.executable, str(script_path), search_keyword]
         result = subprocess.run(
             cmd,
             capture_output=True,
