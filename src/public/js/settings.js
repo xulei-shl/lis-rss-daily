@@ -711,6 +711,8 @@ function showLLMAddModal() {
   document.getElementById('llmProvider').value = 'openai';
   document.getElementById('llmBaseURL').value = 'https://api.openai.com/v1';
   document.getElementById('llmApiKey').value = '';
+  document.getElementById('llmApiKey').placeholder = 'sk-...';
+  document.getElementById('llmApiKeyHint').textContent = '添加配置时必须填写 API 密钥';
   document.getElementById('llmModel').value = 'gpt-4o-mini';
   document.getElementById('llmTimeout').value = '30000';
   document.getElementById('llmMaxRetries').value = '3';
@@ -735,6 +737,8 @@ function editLLMConfig(id) {
   document.getElementById('llmProvider').value = config.provider;
   document.getElementById('llmBaseURL').value = config.base_url;
   document.getElementById('llmApiKey').value = '';
+  document.getElementById('llmApiKey').placeholder = '留空则不修改';
+  document.getElementById('llmApiKeyHint').textContent = '留空则保持当前密钥不变';
   document.getElementById('llmModel').value = config.model;
   document.getElementById('llmTimeout').value = config.timeout;
   document.getElementById('llmMaxRetries').value = config.max_retries;
@@ -1188,12 +1192,21 @@ document.getElementById('llmConfigForm').addEventListener('submit', async functi
   e.preventDefault();
 
   const id = document.getElementById('llmConfigId').value;
+  const apiKey = document.getElementById('llmApiKey').value.trim();
+  if (!id && !apiKey) {
+    await showConfirm('API 密钥不能为空', {
+      title: '错误',
+      okText: '知道了',
+      okButtonType: 'btn-secondary'
+    });
+    return;
+  }
+
   const data = {
     configType: document.getElementById('llmConfigType').value,
     taskType: document.getElementById('llmTaskType').value || null,
     provider: document.getElementById('llmProvider').value,
     baseURL: document.getElementById('llmBaseURL').value,
-    apiKey: document.getElementById('llmApiKey').value,
     model: document.getElementById('llmModel').value,
     timeout: parseInt(document.getElementById('llmTimeout').value),
     maxRetries: parseInt(document.getElementById('llmMaxRetries').value),
@@ -1201,6 +1214,10 @@ document.getElementById('llmConfigForm').addEventListener('submit', async functi
     isDefault: document.getElementById('llmIsDefault').checked,
     enabled: document.getElementById('llmEnabled').checked,
   };
+  // 编辑时只有填写了新密钥才提交 apiKey，留空表示保持旧值
+  if (!id || apiKey) {
+    data.apiKey = apiKey;
+  }
 
   try {
     const url = id ? '/api/llm-configs/' + id : '/api/llm-configs';

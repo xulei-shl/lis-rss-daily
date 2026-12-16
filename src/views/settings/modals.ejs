@@ -140,8 +140,9 @@
           value="https://api.openai.com/v1">
       </div>
       <div class="form-group">
-        <label for="llmApiKey">API 密钥 *</label>
-        <input type="password" id="llmApiKey" required placeholder="sk-...">
+        <label for="llmApiKey">API 密钥</label>
+        <input type="password" id="llmApiKey" placeholder="sk-...">
+        <small id="llmApiKeyHint" style="color: var(--dim); display: block; margin-top: 4px;">留空则保持当前密钥不变</small>
       </div>
       <div class="form-group">
         <label for="llmModel">模型 *</label>

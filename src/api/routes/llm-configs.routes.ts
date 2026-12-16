@@ -274,11 +274,14 @@ router.put('/llm-configs/:id', requireAuth, requireAdmin, async (req: AuthReques
       updateData.baseURL = baseURL.trim();
     }
 
-    if (apiKey !== undefined) {
-      if (typeof apiKey !== 'string' || apiKey.trim().length === 0) {
-        return res.status(400).json({ error: 'API key cannot be empty' });
+    // 留空或未提供 apiKey 时保持旧值不变
+    if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
+      if (typeof apiKey !== 'string') {
+        return res.status(400).json({ error: 'API key must be a string' });
       }
-      updateData.apiKey = apiKey.trim();
+      if (apiKey.trim().length > 0) {
+        updateData.apiKey = apiKey.trim();
+      }
     }
 
     if (model !== undefined) {
