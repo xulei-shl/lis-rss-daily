@@ -57,3 +57,4 @@ scripts/paper-pdf-summary/pdf-download/cnki_session/
 docs/gmail/gmail-skill/scripts/credentials.json
 /docs/gmail/gmail-skill/scripts/tokens
 scripts/paper-pdf-summary/summary-update/hiagent-rag-upload/playwright_storage_state.json
+/.workbuddy
