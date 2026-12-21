@@ -54,6 +54,8 @@ async function loadArticles(articleIds: number[], userId?: number) {
       'articles.markdown_content',
       'articles.keyword_id',
       'articles.journal_id',
+      'articles.email_source_id',
+      'articles.web_source_id',
       'article_translations.title_zh',
       'article_translations.summary_zh',
       'rss_sources.user_id as rss_user_id',
@@ -96,10 +98,47 @@ async function loadArticles(articleIds: number[], userId?: number) {
     }
   }
 
-  // 补充 user_id（优先级：RSS > 关键词 > 期刊）
+  // 获取邮件订阅文章的 user_id
+  const emailIds = rows.filter(r => !r.rss_user_id && !r.keyword_id && !r.journal_id && r.email_source_id).map(r => r.email_source_id!);
+  const emailUserMap = new Map<number, number>();
+
+  if (emailIds.length > 0) {
+    const emailRows = await db
+      .selectFrom('email_sources')
+      .where('id', 'in', emailIds)
+      .select(['id', 'user_id'])
+      .execute();
+
+    for (const er of emailRows) {
+      emailUserMap.set(er.id, er.user_id);
+    }
+  }
+
+  // 获取网页抓取文章的 user_id
+  const webIds = rows.filter(r => !r.rss_user_id && !r.keyword_id && !r.journal_id && !r.email_source_id && r.web_source_id).map(r => r.web_source_id!);
+  const webUserMap = new Map<number, number>();
+
+  if (webIds.length > 0) {
+    const webRows = await db
+      .selectFrom('web_sources')
+      .where('id', 'in', webIds)
+      .select(['id', 'user_id'])
+      .execute();
+
+    for (const wr of webRows) {
+      webUserMap.set(wr.id, wr.user_id);
+    }
+  }
+
+  // 补充 user_id（优先级：RSS > 关键词 > 期刊 > 邮件订阅 > 网页抓取）
   const rowsWithUserId = rows.map(row => ({
     ...row,
-    user_id: row.rss_user_id || keywordUserMap.get(row.keyword_id!) || journalUserMap.get(row.journal_id!) || null
+    user_id: row.rss_user_id
+      || keywordUserMap.get(row.keyword_id!)
+      || journalUserMap.get(row.journal_id!)
+      || emailUserMap.get(row.email_source_id!)
+      || webUserMap.get(row.web_source_id!)
+      || null
   }));
 
   // 如果指定了 userId，在这里过滤

@@ -84,6 +84,7 @@ export interface SearchResult {
     summary: string | null;
     published_at: string | null;
     rss_source_name?: string;
+    source_name?: string;
     published_year?: number | null;
     published_issue?: number | null;
     published_volume?: number | null;
@@ -127,11 +128,15 @@ function createArticlesQuery(userId: number) {
     .leftJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
     .leftJoin('journals', 'journals.id', 'articles.journal_id')
     .leftJoin('keyword_subscriptions', 'keyword_subscriptions.id', 'articles.keyword_id')
+    .leftJoin('email_sources', 'email_sources.id', 'articles.email_source_id')
+    .leftJoin('web_sources', 'web_sources.id', 'articles.web_source_id')
     .where((eb) =>
       eb.or([
         eb('rss_sources.user_id', '=', userId),
         eb('journals.user_id', '=', userId),
         eb('keyword_subscriptions.user_id', '=', userId),
+        eb('email_sources.user_id', '=', userId),
+        eb('web_sources.user_id', '=', userId),
       ])
     );
 }
@@ -314,6 +319,29 @@ async function semanticSearchOnly(
       document: hit.document,
     }));
 
+  // 词法补召回：向量对专有名词/缩写（如 AccessLib）不敏感，
+  // 将标题/摘要/正文精确命中的文章并入候选池，再由精排统一打分。
+  const vectorIds = new Set(candidates.map((c) => c.articleId));
+  const keywordHits = await keywordSearchOnly(userId, query, MAX_RESULTS);
+  const keywordOnly = keywordHits.filter((r) => !vectorIds.has(r.articleId));
+  if (keywordOnly.length > 0) {
+    const idSet = new Set(keywordOnly.map((r) => r.articleId));
+    const texts = await loadCandidateTexts(userId, [...idSet]);
+    for (const hit of keywordOnly) {
+      const doc = texts.get(hit.articleId);
+      if (!doc) continue;
+      candidates.push({
+        articleId: hit.articleId,
+        // 精确词命中给出不低于 0.5 的保底分，避免被向量分淹没
+        score: Math.max(0.5, hit.score),
+        document: doc,
+      });
+    }
+  }
+
+  // 高分（含精确词命中）候选优先进入 JEV/rerank 的候选截断窗口
+  candidates.sort((a, b) => b.score - a.score);
+
   let finalList = candidates;
   let rerankKind: 'jev' | 'rerank' | 'vector' = 'vector';
 
@@ -368,9 +396,9 @@ async function keywordSearchOnly(
   const lowerQuery = query.toLowerCase();
   const terms = query.trim().split(/\s+/).filter((t) => t.length > 0);
 
-  const calcRelevance = (title: string): number => {
+  const calcRelevance = (title: string, titleZh?: string | null): number => {
     let score = 0;
-    const safeTitle = title.toLowerCase();
+    const safeTitle = `${title ?? ''} ${titleZh ?? ''}`.toLowerCase();
 
     if (safeTitle.includes(lowerQuery)) score += 0.7;
     if (safeTitle.startsWith(lowerQuery)) score += 0.3;
@@ -378,9 +406,10 @@ async function keywordSearchOnly(
     return Math.min(score, 1);
   };
 
-  // 支持三种来源：RSS、期刊、关键词订阅
+  // 支持全部来源：RSS、期刊、关键词订阅、邮件订阅、网页抓取
   // 默认包含所有状态的文章（passed + rejected），除非 includeRejected 为 false
-  let queryBuilder = createArticlesQuery(userId);
+  let queryBuilder = createArticlesQuery(userId)
+    .leftJoin('article_translations as t', 't.article_id', 'articles.id');
 
   // 只有当 includeRejected 为 false 时才过滤只返回 passed 的文章
   if (!includeRejected) {
@@ -394,7 +423,10 @@ async function keywordSearchOnly(
           const pattern = `%${term}%`;
           return eb.or([
             eb('articles.title', 'like', pattern),
+            eb('articles.summary', 'like', pattern),
             eb('articles.markdown_content', 'like', pattern),
+            eb('t.title_zh', 'like', pattern),
+            eb('t.summary_zh', 'like', pattern),
           ]);
         })
       )
@@ -406,11 +438,16 @@ async function keywordSearchOnly(
       'articles.id',
       'articles.title',
       'articles.url',
+      'articles.summary',
       'articles.published_at',
       'articles.source_origin',
+      't.title_zh',
+      't.summary_zh',
       'rss_sources.name as rss_source_name',
       'journals.name as journal_name',
       'keyword_subscriptions.keyword as keyword_name',
+      'email_sources.name as email_source_name',
+      'web_sources.name as web_source_name',
     ])
     .orderBy('articles.published_at', 'desc')
     .limit(MAX_RESULTS)
@@ -419,17 +456,18 @@ async function keywordSearchOnly(
   return articles
     .map((article) => ({
       articleId: article.id,
-      score: calcRelevance(article.title),
-      keywordScore: calcRelevance(article.title),
+      score: calcRelevance(article.title, article.title_zh),
+      keywordScore: calcRelevance(article.title, article.title_zh),
       metadata: {
-        title: article.title,
+        title: article.title_zh?.trim() || article.title,
         url: article.url,
-        summary: null,
+        summary: article.summary || article.summary_zh || null,
         published_at: article.published_at,
         source_origin: article.source_origin,
         rss_source_name: article.rss_source_name ?? undefined,
         journal_name: article.journal_name ?? undefined,
         keyword_name: article.keyword_name ?? undefined,
+        source_name: article.email_source_name ?? article.web_source_name ?? undefined,
       },
     }))
     .sort((a, b) => b.score - a.score);
@@ -659,6 +697,8 @@ async function computeRelated(
       'rss_sources.name as rss_source_name',
       'journals.name as journal_name',
       'keyword_subscriptions.keyword as keyword_name',
+      'email_sources.name as email_source_name',
+      'web_sources.name as web_source_name',
     ])
     .execute();
 
@@ -680,6 +720,7 @@ async function computeRelated(
         rss_source_name: row.rss_source_name ?? undefined,
         journal_name: row.journal_name ?? undefined,
         keyword_name: row.keyword_name ?? undefined,
+        source_name: row.email_source_name ?? row.web_source_name ?? undefined,
       },
     }))
     .filter((row) => row.articleId !== articleId)
@@ -712,6 +753,8 @@ async function getRelatedFromCache(
       'rss_sources.name as rss_source_name',
       'journals.name as journal_name',
       'keyword_subscriptions.keyword as keyword_name',
+      'email_sources.name as email_source_name',
+      'web_sources.name as web_source_name',
       'ar.score as score',
     ])
     .orderBy('ar.score', 'desc')
@@ -731,6 +774,7 @@ async function getRelatedFromCache(
       rss_source_name: row.rss_source_name ?? undefined,
       journal_name: row.journal_name ?? undefined,
       keyword_name: row.keyword_name ?? undefined,
+      source_name: row.email_source_name ?? row.web_source_name ?? undefined,
     },
   }));
 }
@@ -788,6 +832,8 @@ async function enrichWithMetadata(
       'rss_sources.name as rss_source_name',
       'journals.name as journal_name',
       'keyword_subscriptions.keyword as keyword_name',
+      'email_sources.name as email_source_name',
+      'web_sources.name as web_source_name',
     ])
     .execute();
 
@@ -812,6 +858,7 @@ async function enrichWithMetadata(
           rss_source_name: article.rss_source_name ?? undefined,
           journal_name: article.journal_name ?? undefined,
           keyword_name: article.keyword_name ?? undefined,
+          source_name: article.email_source_name ?? article.web_source_name ?? undefined,
         },
       };
     });

@@ -53,6 +53,7 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
         published_at: r.metadata?.published_at,
         source_origin: r.metadata?.source_origin,
         rss_source_name: r.metadata?.rss_source_name,
+        source_name: r.metadata?.source_name,
         journal_name: r.metadata?.journal_name,
         keyword_name: r.metadata?.keyword_name,
         relevance: r.score,
