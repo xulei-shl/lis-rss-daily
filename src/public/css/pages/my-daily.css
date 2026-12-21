@@ -197,12 +197,26 @@
   min-height: 0;
 }
 
-/* 刚出分/分值更新的卡片微交互动效：240ms 柔和微光与弹性微脉冲，体现极速出分质感 */
+/* 评分分档描边：与分数徽章同色系，但以低饱和混合色呈现，避免高亮纯蓝刺眼。
+   分档色以自定义属性挂在卡片上，静态边框与出分微光共用，确保语义一致。 */
+.article-card.is-high-score {
+  --score-tier-color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 38%, var(--border));
+}
+
+.article-card.is-mid-score {
+  --score-tier-color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 38%, var(--border));
+}
+
+/* 刚出分/分值更新的卡片微交互动效：240ms 柔和微光与弹性微脉冲，
+   以当前分档色替代高亮蓝，回落时自然衔接分档描边 */
 .article-card.is-scoring-just-updated {
   position: relative;
   z-index: 3;
-  border-color: var(--accent-primary) !important;
-  box-shadow: 0 0 0 1px var(--accent-primary), 0 4px 14px var(--accent-subtle);
+  border-color: color-mix(in srgb, var(--score-tier-color, var(--border)) 70%, var(--border)) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--score-tier-color, var(--border)) 50%, transparent),
+    0 2px 10px color-mix(in srgb, var(--score-tier-color, var(--border)) 16%, transparent);
   transition: border-color 0.25s ease-out, box-shadow 0.25s ease-out;
 }
 
@@ -224,8 +238,9 @@
 
 /* 低分条目：弱化背景与摘要对比度，保持文字可读性，避免全卡 opacity 导致过曝 */
 .article-card.is-low-score {
+  --score-tier-color: var(--text-tertiary);
   background: var(--bg-primary);
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--text-tertiary) 22%, var(--border));
 }
 
 .article-card.is-low-score .article-title a {
@@ -269,8 +284,9 @@
 
 /* 评分失败（JEV 调用失败）：分数不可用，弱化卡片并以红边区分，避免与真实低分混淆 */
 .article-card.is-score-failed {
+  --score-tier-color: var(--red);
   background: var(--bg-primary);
-  border-color: color-mix(in srgb, var(--red) 22%, transparent);
+  border-color: color-mix(in srgb, var(--red) 30%, var(--border));
 }
 
 .article-card.is-score-failed .article-title a {

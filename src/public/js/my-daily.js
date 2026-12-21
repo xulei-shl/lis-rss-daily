@@ -923,13 +923,15 @@
   function renderArticleCardHtml(article, isJustUpdated = false) {
     const failed = !!article.failed;
     const score = article.relevance_score || 0;
-    const isLow = !failed && score < 0.3;
-    
+
     let scoreClass = 'my-daily-score-low';
+    let tierClass = failed ? '' : 'is-low-score';
     if (score >= 0.7) {
       scoreClass = 'my-daily-score-high';
+      if (!failed) tierClass = 'is-high-score';
     } else if (score >= 0.3) {
       scoreClass = 'my-daily-score-mid';
+      if (!failed) tierClass = 'is-mid-score';
     }
 
     const scorePercent = Math.round(score * 100);
@@ -951,7 +953,7 @@
     const timeStr = formatDate(article.published_at || article.created_at);
 
     return `
-      <article class="article-card ${isLow ? 'is-low-score' : ''} ${failed ? 'is-score-failed' : ''} ${isJustUpdated ? 'is-scoring-just-updated' : ''}" data-id="${article.id}">
+      <article class="article-card ${tierClass} ${failed ? 'is-score-failed' : ''} ${isJustUpdated ? 'is-scoring-just-updated' : ''}" data-id="${article.id}">
         <div class="article-card-header">
           <h3 class="article-title">
             <a href="/articles/${article.id}">${escapeHtml(title)}</a>
@@ -1060,8 +1062,9 @@
         // 已有卡片：更新分数徽章与分档状态
         const failed = !!art.failed;
         const score = art.relevance_score || 0;
-        const isLow = !failed && score < 0.3;
-        cardEl.classList.toggle('is-low-score', isLow);
+        let tierClass = failed ? '' : (score >= 0.7 ? 'is-high-score' : score >= 0.3 ? 'is-mid-score' : 'is-low-score');
+        cardEl.classList.remove('is-high-score', 'is-mid-score', 'is-low-score');
+        if (tierClass) cardEl.classList.add(tierClass);
         cardEl.classList.toggle('is-score-failed', failed);
 
         const badgeEl = cardEl.querySelector('.my-daily-score-badge, .badge');
