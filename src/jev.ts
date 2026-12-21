@@ -17,13 +17,21 @@ export const JEV_DEFAULT_API_URL = 'https://api.typesafe.ai/v1/systemone';
 export const JEV_DEFAULT_MODEL = 'jev-latest';
 
 /**
- * 将配置里的 base_url 归一为 System One endpoint。
- * 已经是 .../systemone 的原样返回，否则补 /v1/systemone。
+ * 归一配置里的 base_url。
+ * 只填了域名（无路径）时补默认 /v1/systemone；用户保存了具体路径则原样使用。
  */
 export function normalizeJevApiUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim();
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
   if (trimmed.endsWith('/systemone')) return trimmed;
-  return `${trimmed.replace(/\/+$/, '')}/v1/systemone`;
+  try {
+    const url = new URL(trimmed);
+    if ((url.pathname === '/' || url.pathname === '') && !url.search && !url.hash) {
+      return `${trimmed}/v1/systemone`;
+    }
+  } catch {
+    // 非标准 URL 原样返回
+  }
+  return trimmed;
 }
 
 export interface ResolvedJevConfig {

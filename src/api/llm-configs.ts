@@ -11,6 +11,7 @@ import { encryptAPIKey, decryptAPIKey } from '../utils/crypto.js';
 import { config } from '../config.js';
 import { TASK_TYPES, type TaskType } from '../config/system-prompt-variables.js';
 import { getTaskTypeCodes } from '../config/types-config.js';
+import { normalizeJevApiUrl } from '../jev.js';
 
 const log = logger.child({ module: 'llm-configs-service' });
 
@@ -557,9 +558,7 @@ export async function testLLMConnection(
         return { success: false, error: `HTTP ${response.status}: ${response.statusText}` };
       }
     } else if (configType === 'jev' || dbConfig.provider === 'typesafe') {
-      const url = dbConfig.base_url.endsWith('/systemone')
-        ? dbConfig.base_url
-        : `${dbConfig.base_url.replace(/\/+$/, '')}/v1/systemone`;
+      const url = normalizeJevApiUrl(dbConfig.base_url);
       const response = await fetch(url, {
         method: 'POST',
         headers: {

@@ -1090,9 +1090,12 @@ function updateConfigTypeUI() {
   const configType = document.getElementById('llmConfigType').value;
   if (configType === 'jev') {
     const providerSelect = document.getElementById('llmProvider');
-    if (providerSelect) {
+    if (providerSelect && providerSelect.value !== 'typesafe') {
       providerSelect.value = 'typesafe';
-      updateProviderDefaults();
+      // 新建配置时填充默认地址/模型；编辑已有配置时保留已保存的值
+      if (!document.getElementById('llmConfigId').value) {
+        updateProviderDefaults();
+      }
     }
   }
 }
