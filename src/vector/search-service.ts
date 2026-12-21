@@ -635,14 +635,17 @@ async function computeRelated(
   articleId: number,
   limit: number
 ): Promise<SearchResult[]> {
-  // Get source article (支持三种来源：RSS、期刊、关键词)
+  // Get source article (支持 RSS、期刊、关键词、邮箱、网页五种来源)
   const article = await createArticlesQuery(userId)
+    .leftJoin('article_translations as t', 't.article_id', 'articles.id')
     .where('articles.id', '=', articleId)
     .select([
       'articles.id',
       'articles.title',
       'articles.content',
       'articles.markdown_content',
+      't.title_zh',
+      't.summary_zh',
     ])
     .executeTakeFirst();
 
@@ -654,12 +657,27 @@ async function computeRelated(
 
   // Semantic search only (keyword search removed)
   const embedding = await getEmbedding(text, userId);
-  const semanticHits = await queryVector(userId, embedding, Math.max(limit * 3, limit), {
+  const semanticHits = await queryVector(userId, embedding, Math.max(limit * 10, 100), {
     user_id: userId,
   });
 
-  const semanticResults = semanticHits
+  // 先过滤掉本人不可见或未通过过滤/未完成的文章，再截取候选，
+  // 避免向量库中被拒绝文章挤占候选导致相关文献为空。
+  const hitIds = semanticHits
     .filter((hit) => hit.articleId && hit.articleId !== articleId)
+    .map((hit) => hit.articleId);
+  if (hitIds.length === 0) return [];
+
+  const eligibleRows = await createArticlesQuery(userId)
+    .where('articles.filter_status', '=', 'passed')
+    .where('articles.process_status', '=', 'completed')
+    .where('articles.id', 'in', hitIds)
+    .select(['articles.id'])
+    .execute();
+  const eligibleIds = new Set(eligibleRows.map((row) => row.id));
+
+  const semanticResults = semanticHits
+    .filter((hit) => hit.articleId && hit.articleId !== articleId && eligibleIds.has(hit.articleId))
     .map((hit) => ({
       articleId: hit.articleId,
       finalScore: hit.score,

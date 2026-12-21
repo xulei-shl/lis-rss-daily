@@ -240,6 +240,7 @@ function sanitizeResults(results: any[], fields: 'core' | 'full') {
           journal_name: meta.journal_name ?? undefined,
           rss_source_name: meta.rss_source_name ?? undefined,
           keyword_name: meta.keyword_name ?? undefined,
+          source_name: meta.source_name ?? undefined,
         },
       };
     }

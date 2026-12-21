@@ -15,6 +15,30 @@ import { refreshRelatedArticles } from './articles.js';
 
 const log = logger.child({ module: 'articles-refresh' });
 
+/**
+ * Base query for articles with user ownership across all five sources
+ * (RSS, journal, keyword, email, web).
+ */
+function createUserArticlesQuery(userId: number) {
+  const db = getDb();
+  return db
+    .selectFrom('articles')
+    .leftJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
+    .leftJoin('journals', 'journals.id', 'articles.journal_id')
+    .leftJoin('keyword_subscriptions', 'keyword_subscriptions.id', 'articles.keyword_id')
+    .leftJoin('email_sources', 'email_sources.id', 'articles.email_source_id')
+    .leftJoin('web_sources', 'web_sources.id', 'articles.web_source_id')
+    .where((eb) =>
+      eb.or([
+        eb('rss_sources.user_id', '=', userId),
+        eb('journals.user_id', '=', userId),
+        eb('keyword_subscriptions.user_id', '=', userId),
+        eb('email_sources.user_id', '=', userId),
+        eb('web_sources.user_id', '=', userId),
+      ])
+    );
+}
+
 /* ── Types ── */
 
 export interface RefreshOptions {
@@ -64,7 +88,6 @@ export async function incrementalRefreshRelated(
 
   // Find articles most similar to the new one
   // We query for articles that might have the new article in their related list
-  const db = getDb();
 
   // Strategy: Find articles where the new article would appear in their top related
   // by searching semantically for similar articles and filtering by score
@@ -130,15 +153,18 @@ async function findMostSimilarToArticle(
   userId: number,
   options: { limit: number; minScore: number }
 ): Promise<number[]> {
-  const db = getDb();
-
   // Get the article to compare against
-  const article = await db
-    .selectFrom('articles')
-    .innerJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
+  const article = await createUserArticlesQuery(userId)
+    .leftJoin('article_translations', 'article_translations.article_id', 'articles.id')
     .where('articles.id', '=', articleId)
-    .where('rss_sources.user_id', '=', userId)
-    .select(['articles.id', 'articles.title', 'articles.content', 'articles.markdown_content'])
+    .select([
+      'articles.id',
+      'articles.title',
+      'articles.content',
+      'articles.markdown_content',
+      'article_translations.title_zh',
+      'article_translations.summary_zh',
+    ])
     .executeTakeFirst();
 
   if (!article) {
@@ -185,30 +211,29 @@ export async function getArticlesNeedingRefresh(
 ): Promise<number[]> {
   const { limit = 50, staleBefore } = options;
 
-  const db = getDb();
-
   // Default: articles whose related cache hasn't been updated in 7 days
   const staleDate = staleBefore || new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   // Find articles where:
-  // - They have related articles cached
-  // - The cache was updated before staleDate
+  // - They have related articles cached but cache is stale, or no cache at all
   // - Article is completed and passed
-  const articles = await db
-    .selectFrom('article_related as ar')
-    .innerJoin('articles', 'articles.id', 'ar.article_id')
-    .innerJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
-    .where('rss_sources.user_id', '=', userId)
+  const articles = await createUserArticlesQuery(userId)
+    .leftJoin('article_related as ar', 'ar.article_id', 'articles.id')
     .where('articles.filter_status', '=', 'passed')
     .where('articles.process_status', '=', 'completed')
-    .where('ar.updated_at', '<', staleDate.toISOString())
-    .select('ar.article_id')
-    .groupBy('ar.article_id')
-    .orderBy('ar.updated_at', 'asc') // Oldest first
+    .where((eb) =>
+      eb.or([
+        eb('ar.article_id', 'is', null),
+        eb('ar.updated_at', '<', staleDate.toISOString()),
+      ])
+    )
+    .select('articles.id')
+    .groupBy('articles.id')
+    .orderBy((eb) => eb.fn.min('ar.updated_at'), 'asc') // Oldest first
     .limit(limit)
     .execute();
 
-  const articleIds = articles.map((a) => a.article_id);
+  const articleIds = articles.map((a) => a.id);
 
   log.debug(
     { userId, count: articleIds.length, staleDate: staleDate.toISOString() },
@@ -289,15 +314,11 @@ export async function getRefreshStats(userId: number): Promise<{
   stale: number; // Updated more than 7 days ago
   missing: number; // No cached related articles
 }> {
-  const db = getDb();
   const now = Date.now();
   const staleThreshold = now - 7 * 24 * 60 * 60 * 1000;
 
   // Count total completed/passed articles
-  const totalResult = await db
-    .selectFrom('articles')
-    .innerJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
-    .where('rss_sources.user_id', '=', userId)
+  const totalResult = await createUserArticlesQuery(userId)
     .where('articles.filter_status', '=', 'passed')
     .where('articles.process_status', '=', 'completed')
     .select((eb) => eb.fn.count('articles.id').as('count'))
@@ -306,28 +327,22 @@ export async function getRefreshStats(userId: number): Promise<{
   const total = Number(totalResult?.count || 0);
 
   // Count articles with cached related articles
-  const cachedResult = await db
-    .selectFrom('article_related as ar')
-    .innerJoin('articles', 'articles.id', 'ar.article_id')
-    .innerJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
-    .where('rss_sources.user_id', '=', userId)
+  const cachedResult = await createUserArticlesQuery(userId)
+    .innerJoin('article_related as ar', 'ar.article_id', 'articles.id')
     .where('articles.filter_status', '=', 'passed')
     .where('articles.process_status', '=', 'completed')
-    .select((eb) => eb.fn.count('ar.article_id').as('count'))
+    .select((eb) => eb.fn.count('ar.article_id').distinct().as('count'))
     .executeTakeFirst();
 
   const cached = Number(cachedResult?.count || 0);
 
   // Count fresh cached articles (updated within 7 days)
-  const freshResult = await db
-    .selectFrom('article_related as ar')
-    .innerJoin('articles', 'articles.id', 'ar.article_id')
-    .innerJoin('rss_sources', 'rss_sources.id', 'articles.rss_source_id')
-    .where('rss_sources.user_id', '=', userId)
+  const freshResult = await createUserArticlesQuery(userId)
+    .innerJoin('article_related as ar', 'ar.article_id', 'articles.id')
     .where('articles.filter_status', '=', 'passed')
     .where('articles.process_status', '=', 'completed')
     .where('ar.updated_at', '>', new Date(staleThreshold).toISOString())
-    .select((eb) => eb.fn.count('ar.article_id').as('count'))
+    .select((eb) => eb.fn.count('ar.article_id').distinct().as('count'))
     .executeTakeFirst();
 
   const fresh = Number(freshResult?.count || 0);

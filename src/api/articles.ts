@@ -122,6 +122,7 @@ export interface RelatedArticle {
   published_issue: number | null;
   published_volume: number | null;
   source_origin: 'rss' | 'journal' | 'keyword' | 'email' | 'web';
+  source_name?: string;
   rss_source_name?: string;
   score: number;
 }
@@ -1042,7 +1043,12 @@ export async function getRelatedArticles(
     published_year: r.metadata?.published_year ?? null,
     published_issue: r.metadata?.published_issue ?? null,
     published_volume: r.metadata?.published_volume ?? null,
-    source_origin: r.metadata?.source_origin === 'journal' ? 'journal' : 'rss',
+    source_origin: r.metadata?.source_origin ?? 'rss',
+    source_name:
+      r.metadata?.source_name ??
+      r.metadata?.rss_source_name ??
+      r.metadata?.journal_name ??
+      r.metadata?.keyword_name,
     rss_source_name: r.metadata?.rss_source_name,
     score: r.score,
   }));
@@ -1075,7 +1081,12 @@ export async function refreshRelatedArticles(
     published_year: r.metadata?.published_year ?? null,
     published_issue: r.metadata?.published_issue ?? null,
     published_volume: r.metadata?.published_volume ?? null,
-    source_origin: r.metadata?.source_origin === 'journal' ? 'journal' : 'rss',
+    source_origin: r.metadata?.source_origin ?? 'rss',
+    source_name:
+      r.metadata?.source_name ??
+      r.metadata?.rss_source_name ??
+      r.metadata?.journal_name ??
+      r.metadata?.keyword_name,
     rss_source_name: r.metadata?.rss_source_name,
     score: r.score,
   }));
