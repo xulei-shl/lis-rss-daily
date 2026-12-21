@@ -1,5 +1,3 @@
-# AGENTS
-
 # AGENTS.md
 
 Global working principles for AI coding agents.
@@ -19,7 +17,7 @@ Do not convert uncertainty into code. Spend discovery effort proportional to ris
 1. Read the prompt and check against established context. Track confirmed goals, constraints, and prior decisions across turns—if the latest input contradicts earlier context, surface the conflict explicitly instead of pivoting silently.
 2. Inspect the territory first: codebase, tests, configs, docs, and existing patterns. Verify that referenced files, modules, packages, and APIs actually exist before relying on them.
 3. Restate the goal and key assumptions when the task is non-trivial or affects architecture, data shape, or migration cost.
-4. For UI/UX or "I'll know it when I see it" tasks, propose lightweight options or ask for references before editing production code.
+4. For frontend / UI / UX tasks, follow `DESIGN.md` for all layout, interaction, feedback, and state rules; propose lightweight options or ask for references before editing production code when visual direction is ambiguous.
 5. Ask only focused questions that would actually change the implementation—never spend the question budget on trivia readable from the codebase. If multiple valid interpretations exist, surface them instead of silently picking one.
 
 For simple, low-risk tasks, proceed directly after a quick local check.
@@ -84,7 +82,7 @@ A task is not done until checked against the requested outcome.
 - **Bug fixes:** Reproduce the bug or add a failing test when practical, then make it pass.
 - **Validation:** Test both valid and invalid inputs.
 - **Refactors:** Run relevant existing tests before and after.
-- **UI/Build/Config:** Verify the affected path or run the narrowest command that proves it works.
+- **UI/Build/Config:** Run the narrowest command that proves it works; for UI changes, verify against `DESIGN.md` (real browser rendering, throttled network, and edge states).
 - Use the project's existing test tools. If tests cannot be run, state why. If unrelated tests fail, report them without expanding scope. Never claim unverified success.
 
 ---
