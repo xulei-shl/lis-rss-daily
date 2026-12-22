@@ -87,7 +87,7 @@ POST /process
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
 | `title` | `string` | **是** | — | 论文标题，用作 PDF 下载搜索关键词 |
-| `id` | `int` | 否 | `null` | LIS-RSS 文章 ID。提供则更新对应文章摘要；`null`/`0` 则跳过 LIS-RSS 回写 |
+| `id` | `int` / `string` | 否 | `null` | LIS-RSS 文章 ID。只有正整数（或纯数字字符串）才回写对应文章；`null`/`0`/非数字字符串视为无 id，跳过 LIS-RSS，其他目标不受影响 |
 | `push_wechat` | `bool` | 否 | `null` | 三态：`null` 沿用服务端配置（`config.yaml` 与 `PDF_SUMMARY_PUSH_WECHAT`）；`true` 强制推送；`false` **强制不推** |
 | `push_hiagent` | `bool` | 否 | `null` | 同上三态，作用于 HiAgent RAG |
 | `push_memos` | `bool` | 否 | `null` | 同上三态，作用于 Memos |
@@ -384,7 +384,7 @@ POST /upload-text
 |------|------|------|--------|------|
 | `content` | `string` | **是** | — | Markdown 文本内容 |
 | `title` | `string` | **是** | — | 文章标题，用于 Memos/Blinko/企业微信消息展示 |
-| `id` | `int` | 否 | `null` | LIS-RSS 文章 ID；`null`/`0` 跳过 LIS-RSS 回写 |
+| `id` | `int` / `string` | 否 | `null` | LIS-RSS 文章 ID；只有正整数（或纯数字字符串）才回写 LIS-RSS，`null`/`0`/非数字字符串跳过。其他目标不受 `id` 影响，按 `push_*` 与配置执行 |
 | `source_name` | `string` | 否 | `null` | 来源名称（仅企业微信消息展示） |
 | `push_wechat` | `bool` | 否 | `null` | 三态，同 `/process` |
 | `push_hiagent` | `bool` | 否 | `null` | 三态，同 `/process` |
@@ -425,7 +425,7 @@ POST /upload-text
 | `success` | `bool` | 至少一个推送目标成功（等价于 `distribution.ok` 非空） |
 | `error_code` | `string` / `null` | 全部失败时为 `distribution_failed` |
 | `reason` | `string` / `null` | 全部失败时为「所有上传任务均失败」 |
-| `article_id` | `int` / `null` | 文章 ID（回显；未传时为 `null`，与 `/process` 的 `0` 不同） |
+| `article_id` | `int` / `null` | 文章 ID（回显解析后的正整数；未传、`0` 或非数字字符串时为 `null`） |
 | `title` | `string` | 文章标题（回显） |
 | `stages.upload` | `object` | 推送原始结果（兼容保留） |
 | `distribution` | `object` | 推送结果视图，结构同 `/process` |

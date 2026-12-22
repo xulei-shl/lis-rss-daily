@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Response
@@ -17,7 +17,8 @@ queue_manager = QueueManager(max_concurrent=1)
 
 class ProcessRequest(BaseModel):
     title: str
-    id: Optional[int] = None
+    # id 只用于 LIS-RSS 回写：正整数（或纯数字字符串）才生效，其他值视为无 id
+    id: Optional[Union[int, str]] = None
     # push_* 均为三态：null 沿用服务端配置，true 强制推送，false 强制跳过
     push_wechat: Optional[bool] = None
     push_hiagent: Optional[bool] = None
@@ -71,7 +72,8 @@ class TaskStatusResponse(BaseModel):
 class UploadTextRequest(BaseModel):
     content: str
     title: str
-    id: Optional[int] = None
+    # id 只用于 LIS-RSS 回写：正整数（或纯数字字符串）才生效，其他值视为无 id
+    id: Optional[Union[int, str]] = None
     source_name: Optional[str] = None
     push_wechat: Optional[bool] = None
     push_hiagent: Optional[bool] = None
@@ -133,6 +135,17 @@ CAPABILITIES = [
 ]
 
 
+def _coerce_article_id(raw: Optional[Union[int, str]]) -> Optional[int]:
+    """提取 LIS-RSS 文章 ID：只有正整数生效，其他标识符一律视为无 id"""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _md_bytes(md_path: Optional[str]) -> Optional[int]:
     """摘要文件字节数（UTF-8），供调用方判断是否值得内联正文"""
     if not md_path:
@@ -154,7 +167,7 @@ async def process(req: ProcessRequest, response: Response):
       复用现有 task_id 并在响应头 X-Deduplicated: true 标注
     """
     task_id, is_duplicate = await queue_manager.enqueue(
-        req.title, req.id, req.push_wechat, req.push_hiagent, req.push_memos, req.push_blinko
+        req.title, _coerce_article_id(req.id), req.push_wechat, req.push_hiagent, req.push_memos, req.push_blinko
     )
 
     response.headers["X-Queue-Size"] = str(await queue_manager.get_queue_size())
@@ -208,14 +221,16 @@ async def process_status(task_id: str, include: str = "full") -> TaskStatusRespo
 @app.post("/upload-text", response_model=UploadTextResponse)
 async def upload_text(req: UploadTextRequest) -> UploadTextResponse:
     """直接上传文本到各推送目标，不经过 PDF 下载与摘要生成"""
-    article_id = req.id or 0
-    skip_lis_rss = article_id == 0
+    article_id = _coerce_article_id(req.id) or 0
 
     env_default_push_wechat = get_env_bool('PDF_SUMMARY_PUSH_WECHAT', False)
     final_push_wechat = env_default_push_wechat if req.push_wechat is None else bool(req.push_wechat)
 
     try:
         config = load_config()
+        # LIS-RSS 回写需要有效文章 ID 且配置已启用；其他目标不受 id 影响
+        lis_rss_enabled = config.get('summary_upload', {}).get('lis_rss', {}).get('enabled', True)
+        skip_lis_rss = article_id == 0 or not lis_rss_enabled
         upload_results = await upload_all_from_text(
             md_content=req.content,
             article_id=article_id,
@@ -240,7 +255,7 @@ async def upload_text(req: UploadTextRequest) -> UploadTextResponse:
         success=is_success,
         error_code=None if is_success else "distribution_failed",
         reason=None if is_success else "所有上传任务均失败",
-        article_id=req.id,
+        article_id=_coerce_article_id(req.id),
         title=req.title,
         stages={"upload": upload_results},
         distribution=distribution,
