@@ -37,6 +37,11 @@ def parse_headless(value):
     return value.lower() in ('true', '1', 'yes', 'on')
 
 
+def log_step(step: str):
+    """输出分步日志，便于定位失败环节"""
+    print(f"[步骤] {step}", flush=True)
+
+
 def parse_args():
     """解析命令行参数"""
     parser = argparse.ArgumentParser(
@@ -189,74 +194,77 @@ def upload_to_knowledge(file_path: str, headless: bool = True, auto_export: bool
 
             print("页面已打开，请确保已登录...")
 
-            print("点击'导入文件'按钮...")
+            log_step("点击'导入文件'按钮")
             import_button = page.locator('button:has-text("导入文件")').first
             import_button.click()
             time.sleep(1)
 
+            log_step("选择'层级文本'导入类型")
             markdown_option = page.locator('.card:has-text("层级文本")').first
             markdown_option.click()
             time.sleep(0.5)
 
-            ok_button = page.locator('button:has-text("确定")').first
+            # 该"确定"用于确认导入类型弹窗，限定在可见的对话框内，避免误匹配
+            log_step("确认导入类型")
+            ok_button = page.locator('.arco-modal:visible button:has-text("确定")').last
+            if ok_button.count() == 0:
+                ok_button = page.locator('button:has-text("确定")').first
             ok_button.click()
             time.sleep(1)
 
+            log_step("上传文件")
             file_input = page.locator('input[type="file"]').first
             file_input.set_input_files(str(file_path.resolve()))
 
+            # 上传完成检测：不再依赖哈希类名 FileCountPercent-kjGzH7G（前端每次构建都会变），
+            # 改为检测包含"100%"的进度文本 + 成功勾选图标，兼容新旧版本 UI。
+            log_step("等待上传完成（100%）")
             page.wait_for_function(
                 """() => {
-                    const progress = document.querySelector('.FileCountPercent-kjGzH7G');
-                    return progress && progress.textContent.includes('100%');
+                    // 兼容旧版：类名前缀匹配（不依赖完整哈希后缀）
+                    const legacy = document.querySelector('[class*="FileCountPercent"]');
+                    if (legacy && (legacy.textContent || '').includes('100%')) return true;
+                    // 新版：匹配所有含 100% 的叶子文本节点（文件数 (1/1) 100% 等）
+                    const candidates = Array.from(document.querySelectorAll('*')).filter(el => {
+                        const text = (el.textContent || '').trim();
+                        return el.children.length === 0 && text.includes('100%');
+                    });
+                    return candidates.length > 0;
                 }""",
                 timeout=120000
             )
             time.sleep(1)
 
-            first_switch = page.evaluate('''
+            # 切分层级开关：文案可能随版本变化，用 includes 模糊匹配，并兼容 .arco-space
+            log_step("配置切分层级开关")
+            switched = page.evaluate('''
                 () => {
-                    const elements = document.querySelectorAll('*');
+                    const labels = ['按照默认标题级别切分', '按照默认层级切分'];
+                    const elements = Array.from(document.querySelectorAll('*'));
                     for (const el of elements) {
-                        if (el.textContent === '按照默认标题级别切分') {
-                            const parent = el.closest('.arco-space');
-                            if (parent) {
-                                const switchBtn = parent.querySelector('button.arco-switch');
-                                if (switchBtn) {
-                                    return {
-                                        found: true,
-                                        ariaChecked: switchBtn.getAttribute('aria-checked')
-                                    };
-                                }
-                            }
+                        const text = (el.textContent || '').trim();
+                        if (!labels.some(label => text === label || text.includes(label))) continue;
+                        // 只处理文本节点本身（避免父容器误命中）
+                        if (el.children.length > 0) continue;
+                        const parent = el.closest('.arco-space') || el.parentElement;
+                        if (!parent) continue;
+                        const switchBtn = parent.querySelector('button.arco-switch');
+                        if (!switchBtn) continue;
+                        if (switchBtn.getAttribute('aria-checked') !== 'true') {
+                            switchBtn.click();
                         }
+                        return true;
                     }
-                    return { found: false };
+                    return false;
                 }
             ''')
-
-            if first_switch and first_switch.get('found'):
-                if first_switch.get('ariaChecked') != 'true':
-                    page.evaluate('''
-                        () => {
-                            const elements = document.querySelectorAll('*');
-                            for (const el of elements) {
-                                if (el.textContent === '按照默认标题级别切分') {
-                                    const parent = el.closest('.arco-space');
-                                    if (parent) {
-                                        const switchBtn = parent.querySelector('button.arco-switch');
-                                        if (switchBtn) {
-                                            switchBtn.click();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    ''')
-                    time.sleep(0.5)
+            if switched:
+                time.sleep(0.5)
+                print("已开启按标题级别切分开关")
             else:
-                print("未找到按照默认标题级别切分开关")
+                print("未找到切分层级开关（当前 UI 可能已调整，跳过）")
 
+            # 标题级别复选框：新版 UI 可能用 radio「层级策略」替代，找不到则跳过
             for value in ['2', '3', '4', '5']:
                 try:
                     label = page.locator(f'label:has(input[type="checkbox"][value="{value}"])').first
@@ -268,18 +276,26 @@ def upload_to_knowledge(file_path: str, headless: bool = True, auto_export: bool
 
             time.sleep(0.5)
 
+            # 分段字符数：优先用 id 片段（旧版），找不到则按标签文本定位（新版）
             try:
                 chunk_size_input = page.locator('input[id*="ProcessRuleChunkSize"]').first
-                if chunk_size_input.is_visible():
+                if chunk_size_input.count() == 0 or not chunk_size_input.is_visible():
+                    chunk_size_input = page.locator(
+                        'input.arco-input-number-input:near(:text("分段字符数"))'
+                    ).first
+                if chunk_size_input.count() > 0 and chunk_size_input.is_visible():
                     chunk_size_input.fill('1200')
                     time.sleep(0.3)
                     print("分段字符数已设置为: 1200")
+                else:
+                    print("未找到分段字符数输入框，使用默认值")
             except Exception as e:
                 print(f"设置分段字符数失败: {e}")
 
+            # 「确认」按钮仅在某些版本出现，存在且可见才点击
             try:
                 confirm_btn = page.locator('button:has-text("确认")').first
-                if confirm_btn.is_visible():
+                if confirm_btn.count() > 0 and confirm_btn.is_visible():
                     confirm_btn.click()
                     time.sleep(0.5)
             except Exception as e:
@@ -287,16 +303,23 @@ def upload_to_knowledge(file_path: str, headless: bool = True, auto_export: bool
 
             time.sleep(0.5)
 
-            next_button = page.locator('button:has-text("下一步")').first
-            next_button.click()
+            # 下一步：限定可见按钮，避免命中隐藏的同名元素
+            log_step("点击下一步")
+            next_button = page.locator('button:has-text("下一步"):visible').first
+            next_button.click(timeout=30000)
             time.sleep(2)
 
-            confirm_button = page.locator('button:has-text("确定")').last
-            confirm_button.click()
+            # 下一步后的最终确认：优先在当前可见弹窗/页面内查找
+            log_step("点击最终确定")
+            confirm_button = page.locator('button:has-text("确定"):visible').last
+            if confirm_button.count() == 0:
+                print("未找到最终确定按钮，检查页面是否已自动完成")
+            else:
+                confirm_button.click(timeout=30000)
 
             time.sleep(1)
 
-            print("上传成功完成!")
+            log_step("上传成功完成")
 
             delete_uploaded_file(str(file_path), delete)
 
@@ -315,8 +338,15 @@ def upload_to_knowledge(file_path: str, headless: bool = True, auto_export: bool
 
         except Exception as e:
             print(f"上传过程中出错: {e}")
+            # 同时打印当前可见按钮，便于定位卡在哪一步
+            try:
+                visible_buttons = page.locator('button:visible').all_text_contents()
+                print(f"出错时可见按钮: {[b.strip() for b in visible_buttons if b.strip()]}")
+                print(f"出错时页面 URL: {page.url}")
+            except Exception:
+                pass
             screenshot_path = Path(__file__).parent / "error_screenshot.png"
-            page.screenshot(path=str(screenshot_path))
+            page.screenshot(path=str(screenshot_path), full_page=True)
             print(f"错误截图已保存: {screenshot_path}")
             raise
 
