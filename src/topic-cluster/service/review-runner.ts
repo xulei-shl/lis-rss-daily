@@ -12,13 +12,15 @@
 
 import { createHash } from 'node:crypto';
 import { logger } from '../../logger.js';
-import { CLUSTER_CONFIG } from '../config.js';
+import { resolvePromptFingerprint } from '../../api/system-prompts.js';
+import { CLUSTER_CONFIG, CLUSTER_LIMITS } from '../config.js';
 import { shortHash } from '../domain/hash.js';
 import { centroidOf, vectorToBlob } from '../domain/vector.js';
 import { synthesizeDeepReview, type DeepReview } from '../llm/review.js';
 import { synthesizeSubtopicGaps } from '../llm/subtopic-gaps.js';
 import { getTopicById, clearReviewDirty } from '../repo/topics.js';
 import {
+  listActiveGapsByTopic,
   listActiveSubtopicGaps,
   replaceSubtopicGaps,
   supersedeSubtopicGaps,
@@ -28,14 +30,18 @@ import {
   getReviewByKey,
   insertReview,
   listActiveReviewsByTopic,
+  setReviewGapsInputHash,
   supersedeReview,
   updateReview,
 } from '../repo/reviews.js';
-import type { ClusterTopicReviewsSelection } from '../../db.js';
 import { getArticleBriefs } from '../source.js';
 import { mapWithConcurrency } from '../util/pool.js';
+import { shouldReuseSubtopicGaps } from './gap-cache.js';
+import { listTopicMetrics } from '../repo/metrics.js';
 import { loadTopicMembers } from './member-view.js';
-import { buildReviewGroups, isSubset, jaccard, type ReviewGroup } from './review-builder.js';
+import { buildMatrix } from './matrix.js';
+import { buildTopicReviewContext, renderTopicContextForSubtopic } from './topic-context.js';
+import { buildReviewGroups, matchExistingReview, type ReviewGroup } from './review-builder.js';
 
 const log = logger.child({ module: 'topic-cluster/review-runner' });
 
@@ -75,7 +81,24 @@ export async function runTopicReviews(
 
   const { members } = await loadTopicMembers(topicId);
   const briefs = await getArticleBriefs(members.map((member) => member.articleId));
-  const groups = buildReviewGroups(members, briefs);
+  const [metricRows, activeGaps] = await Promise.all([
+    listTopicMetrics(topicId),
+    listActiveGapsByTopic(topicId),
+  ]);
+  const topicMatrix = buildMatrix(
+    members.map((member) => ({
+      articleId: member.articleId,
+      methodKeys: member.methodKeys,
+      objectKeys: member.objectKeys,
+    })),
+    { minCount: CLUSTER_LIMITS.matrixMinCount, maxHoles: 12 }
+  );
+  const topicContext = buildTopicReviewContext({
+    metrics: metricRows,
+    gaps: activeGaps,
+    matrix: topicMatrix,
+  });
+  const groups = buildReviewGroups(members, briefs, { topicMatrix });
   const existing = await listActiveReviewsByTopic(topicId);
 
   if (groups.length === 0) {
@@ -98,9 +121,14 @@ export async function runTopicReviews(
 
   const keywords = parseKeywords(topic.keywords);
   const vectorById = new Map(members.map((member) => [member.articleId, member.vector]));
+  const memberById = new Map(members.map((member) => [member.articleId, member]));
+  const [reviewPromptFingerprint, subtopicGapsPromptFingerprint] = await Promise.all([
+    resolvePromptFingerprint(topic.user_id, 'cluster_deep_review'),
+    resolvePromptFingerprint(topic.user_id, 'cluster_subtopic_gaps'),
+  ]);
   const matchedIds = new Set<number>();
   const assignments = groups.map((group) => {
-    const match = matchExisting(group, existing, matchedIds);
+    const match = matchExistingReview(group.memberIds, existing, matchedIds);
     if (match) matchedIds.add(match.id);
     return { group, match };
   });
@@ -120,22 +148,28 @@ export async function runTopicReviews(
     assignments,
     CLUSTER_CONFIG.llmConcurrency,
     async ({ group, match }) => {
+      const effectiveSubtopicKey = match
+        ? match.review_key.replace(/^rv-/, '')
+        : group.subtopicKey;
+      const reviewContextText = renderTopicContextForSubtopic(topicContext, {
+        selfSubtopicKey: effectiveSubtopicKey,
+        includeOtherSubtopicGaps: false,
+      });
+      const gapContextText = renderTopicContextForSubtopic(topicContext, {
+        selfSubtopicKey: effectiveSubtopicKey,
+        includeOtherSubtopicGaps: true,
+      });
       const reviewInputHash = computeReviewHash({
         topicId,
         topicName: topic.name,
         group,
-      });
-      const effectiveSubtopicKey = match
-        ? match.review_key.replace(/^rv-/, '')
-        : group.subtopicKey;
-      const gapsInputHash = computeSubtopicGapHash({
-        topicId,
-        topicName: topic.name,
-        subtopicKey: effectiveSubtopicKey,
-        group,
+        promptFingerprint: reviewPromptFingerprint,
+        context: reviewContextText,
       });
 
       let reviewAction: 'created' | 'updated' | 'skipped' = 'skipped';
+      let reviewId: number | null = match ? match.id : null;
+      let cachedGapsHash: string | null = match?.gaps_input_hash ?? null;
       let deepReview: DeepReview | null =
         match && !options.force && match.input_hash === reviewInputHash && match.status === 'ok'
           ? parseStoredReview(match.review_json)
@@ -158,7 +192,7 @@ export async function runTopicReviews(
             userId: topic.user_id,
             topicName: topic.name,
             topicKeywords: keywords,
-            groupStats: group.statsText,
+            groupStats: [group.statsText, reviewContextText].filter(Boolean).join('\n\n'),
             evidence: group.evidence,
             previousReview: previous,
             newArticleIds,
@@ -196,9 +230,12 @@ export async function runTopicReviews(
                 version: duplicate.version + 1,
               });
               reviewAction = 'updated';
+              reviewId = duplicate.id;
+              cachedGapsHash = duplicate.gaps_input_hash ?? null;
             } else {
-              await insertReview({ ...row, reviewKey: group.key });
+              reviewId = await insertReview({ ...row, reviewKey: group.key });
               reviewAction = 'created';
+              cachedGapsHash = null;
             }
           }
         } catch (error) {
@@ -212,11 +249,23 @@ export async function runTopicReviews(
       }
 
       // 第二步：对该子课题独立调用一次 LLM 生成结构化研究空白（复用子课题级缓存）
+      // 空数组也是合法结果：必须结合综述行上的 gaps_input_hash 判断命中，否则会反复调用 LLM。
+      const gapsInputHash = computeSubtopicGapHash({
+        topicId,
+        topicName: topic.name,
+        subtopicKey: effectiveSubtopicKey,
+        group,
+        promptFingerprint: subtopicGapsPromptFingerprint,
+        context: gapContextText,
+        reviewFingerprint: hashReviewContent(deepReview),
+      });
       const existingGaps = await listActiveSubtopicGaps(topicId, effectiveSubtopicKey);
-      const gapsHit =
-        !options.force &&
-        existingGaps.length > 0 &&
-        existingGaps.every((gap) => gap.source_analysis_hash === gapsInputHash);
+      const gapsHit = shouldReuseSubtopicGaps({
+        force: options.force === true,
+        cachedHash: cachedGapsHash,
+        inputHash: gapsInputHash,
+        existingHashes: existingGaps.map((gap) => gap.source_analysis_hash),
+      });
 
       if (gapsHit) {
         return { action: reviewAction, gapsGenerated: 0, error: null };
@@ -227,18 +276,37 @@ export async function runTopicReviews(
           `标题：${deepReview.title}`,
           deepReview.abstract ? `摘要：${deepReview.abstract}` : '',
           deepReview.sections.debates?.text ? `已有分歧：${deepReview.sections.debates.text}` : '',
+          deepReview.sections.limitations?.text
+            ? `综述指出的局限：${deepReview.sections.limitations.text}`
+            : '',
         ]
           .filter(Boolean)
           .join('\n');
+
+        // 白名单与规范词表只取实际展示给模型的成员（受字符预算裁剪），
+        // 避免模型引用未出现在 MEMBERS_JSON 中的文献或词条。
+        const allowedArticleIds = new Set(
+          group.gapMembers.map((member) => member.articleId)
+        );
+        const allowedMethods = new Set<string>();
+        const allowedObjects = new Set<string>();
+        for (const item of group.gapMembers) {
+          const member = memberById.get(item.articleId);
+          if (!member) continue;
+          for (const key of member.methodKeys) allowedMethods.add(key);
+          for (const key of member.objectKeys) allowedObjects.add(key);
+        }
 
         const gapItems = await synthesizeSubtopicGaps({
           userId: topic.user_id,
           topicName: topic.name,
           topicKeywords: keywords,
-          subtopicStats: group.gapStatsText,
+          subtopicStats: [group.gapStatsText, gapContextText].filter(Boolean).join('\n\n'),
           reviewContext,
           members: group.gapMembers,
-          allowedArticleIds: new Set(group.memberIds),
+          allowedArticleIds,
+          allowedMethods,
+          allowedObjects,
         });
 
         const gapRows: GapWriteRow[] = gapItems.map((item) => {
@@ -254,9 +322,9 @@ export async function runTopicReviews(
             subtopicKey: effectiveSubtopicKey,
             scope: 'subtopic',
             gap: item.gap,
-            basis: item.basis,
-            method: null,
-            object: null,
+            basis: item.basisType,
+            method: item.method,
+            object: item.object,
             evidenceIds: item.evidenceArticleIds,
             embedding: embedding ? vectorToBlob(embedding) : null,
             embeddingDim: embedding ? embedding.length : null,
@@ -265,6 +333,9 @@ export async function runTopicReviews(
         });
 
         await replaceSubtopicGaps(topicId, effectiveSubtopicKey, gapRows);
+        if (reviewId !== null) {
+          await setReviewGapsInputHash(reviewId, gapsInputHash);
+        }
         return { action: reviewAction, gapsGenerated: gapRows.length, error: null };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -312,59 +383,48 @@ export async function runTopicReviews(
   };
 }
 
-function matchExisting(
-  group: ReviewGroup,
-  existing: ClusterTopicReviewsSelection[],
-  used: ReadonlySet<number>
-): ClusterTopicReviewsSelection | null {
-  let best: ClusterTopicReviewsSelection | null = null;
-  let bestScore = 0;
-
-  for (const review of existing) {
-    if (used.has(review.id)) continue;
-    const memberIds = parseIdArray(review.member_ids_json);
-    const score = jaccard(group.memberIds, memberIds);
-    if (score > bestScore) {
-      bestScore = score;
-      best = review;
-    }
-  }
-
-  if (!best || bestScore < 0.5) return null;
-
-  // 只增成员时允许更低阈值续写；整体替换/分裂时要求更严格的 0.6。
-  const existingIds = parseIdArray(best.member_ids_json);
-  if (isSubset(existingIds, group.memberIds) && bestScore >= 0.5) return best;
-  return bestScore >= 0.6 ? best : null;
+export function hashReviewContent(review: DeepReview): string {
+  return createHash('sha256').update(JSON.stringify(review), 'utf8').digest('hex');
 }
 
-function computeReviewHash(input: {
+export function computeReviewHash(input: {
   topicId: number;
   topicName: string;
-  group: ReviewGroup;
+  group: Pick<ReviewGroup, 'memberIds' | 'representativeIds' | 'facetSignature'>;
+  promptFingerprint: string;
+  /** 注入综述的主题级上下文（全主题矩阵/时效/主题级空白） */
+  context?: string;
 }): string {
   const hash = createHash('sha256');
   hash.update(
-    `review:v1|topic:${input.topicId}|name:${input.topicName}|facet:${CLUSTER_CONFIG.facetContractVersion}`
+    `review:v3|topic:${input.topicId}|name:${input.topicName}|facet:${CLUSTER_CONFIG.facetContractVersion}|prompt:${input.promptFingerprint}`
   );
   hash.update(`|members:${input.group.memberIds.join(',')}`);
   hash.update(`|reps:${input.group.representativeIds.join(',')}`);
   hash.update(`|facets:${input.group.facetSignature}`);
+  if (input.context) hash.update(`|context:${input.context}`);
   return hash.digest('hex');
 }
 
-function computeSubtopicGapHash(input: {
+export function computeSubtopicGapHash(input: {
   topicId: number;
   topicName: string;
   subtopicKey: string;
-  group: ReviewGroup;
+  group: Pick<ReviewGroup, 'memberIds' | 'facetSignature'>;
+  promptFingerprint: string;
+  /** 注入子课题空白生成的主题级上下文（含其他分面空白摘要） */
+  context?: string;
+  /** 深度综述内容指纹：综述内容变化必须触发空白重算 */
+  reviewFingerprint?: string;
 }): string {
   const hash = createHash('sha256');
   hash.update(
-    `subtopic-gaps:v1|topic:${input.topicId}|name:${input.topicName}|sub:${input.subtopicKey}|facet:${CLUSTER_CONFIG.facetContractVersion}`
+    `subtopic-gaps:v3|topic:${input.topicId}|name:${input.topicName}|sub:${input.subtopicKey}|facet:${CLUSTER_CONFIG.facetContractVersion}|prompt:${input.promptFingerprint}`
   );
   hash.update(`|members:${input.group.memberIds.join(',')}`);
   hash.update(`|facets:${input.group.facetSignature}`);
+  if (input.reviewFingerprint) hash.update(`|review:${input.reviewFingerprint}`);
+  if (input.context) hash.update(`|context:${input.context}`);
   return hash.digest('hex');
 }
 

@@ -6,6 +6,8 @@
  */
 
 import { getDb, type ClusterTopicsSelection } from '../../db.js';
+import { CLUSTER_LIMITS } from '../config.js';
+import { addMonths, toPeriod } from '../domain/metrics.js';
 
 export type TopicStatus = 'NEW' | 'ACTIVE' | 'DORMANT' | 'ARCHIVED';
 
@@ -91,6 +93,43 @@ export async function listTopicsByVersion(setVersion: number): Promise<ClusterTo
     .where('set_version', '=', setVersion)
     .orderBy('id', 'asc')
     .execute();
+}
+
+/**
+ * 时效缺口重评：把最近一次纳入月份 <= 当前月份 - stalePeriods 的主题标记为待分析。
+ *
+ * staleness 随自然月推进而改变，即使成员与指标值未变，分析结论也会过期；
+ * 每轮分析前调用，让停滞主题重新进入缓存校验队列（同月内输入指纹一致时不会重复调用 LLM）。
+ */
+export async function markStaleTopicsDirty(
+  setVersion: number,
+  now: Date = new Date()
+): Promise<number> {
+  const nowPeriod = toPeriod(now.toISOString());
+  if (!nowPeriod) return 0;
+  const cutoff = addMonths(nowPeriod, -CLUSTER_LIMITS.stalePeriods);
+  if (!cutoff) return 0;
+
+  const rows = await getDb()
+    .selectFrom('topic_metrics_period as m')
+    .innerJoin('cluster_topics as t', 't.id', 'm.topic_id')
+    .where('t.set_version', '=', setVersion)
+    .where('t.is_dirty', '=', 0)
+    .groupBy('m.topic_id')
+    .select((eb) => ['m.topic_id as topic_id', eb.fn.max('m.period').as('last_period')])
+    .execute();
+  const staleIds = rows
+    .filter((row) => String(row.last_period ?? '') <= cutoff)
+    .map((row) => Number(row.topic_id))
+    .filter((id) => Number.isInteger(id) && id > 0);
+  if (staleIds.length === 0) return 0;
+
+  await getDb()
+    .updateTable('cluster_topics')
+    .set({ is_dirty: 1, updated_at: now.toISOString() })
+    .where('id', 'in', staleIds)
+    .execute();
+  return staleIds.length;
 }
 
 /** 待重算多维分析的主题 */

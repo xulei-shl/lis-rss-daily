@@ -57,6 +57,9 @@ export interface InsightGapInput {
   topicName: string;
   method: string | null;
   object: string | null;
+  /** 上一次洞察回写的成熟度与理由（无则为 null） */
+  maturityState: GapMaturityState | null;
+  maturityReason: string | null;
 }
 
 export interface InsightInput {

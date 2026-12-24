@@ -19,6 +19,7 @@ import {
   type RelatedRelationType,
 } from '../domain/relation.js';
 import type { ParadigmDomain } from '../service/paradigm.js';
+import type { MatrixResult } from '../service/matrix.js';
 import { runClusterJsonTask } from './client.js';
 import { oneOf, optionalText, textArray } from './schema.js';
 
@@ -175,6 +176,8 @@ export interface ParadigmInput extends AnalysisInputBase {
   relatedTopics?: readonly RelatedTopicCandidate[];
   /** 规则层给出的范式域；LLM 只能写这些域 */
   paradigmDomains?: readonly ParadigmDomain[];
+  /** 规则层覆盖矩阵：matrix_hole 必须落在真实的方法/对象词条与未覆盖组合上 */
+  matrix?: MatrixResult;
 }
 
 export async function synthesizeSynthesis(input: SynthesisInput): Promise<PhaseAResult> {
@@ -417,9 +420,26 @@ function parseGaps(value: unknown, input: ParadigmInput): AnalysisGap[] {
     const gap = optionalText(record.gap);
     if (!gap) continue;
 
-    const basis = oneOf(record.basis, GAP_BASES, 'limitation');
+    // 依据类型缺失或越界必须丢弃：不能让模型把未知依据默认为 limitation
+    const basisRaw = typeof record.basis === 'string' ? record.basis.trim() : '';
+    if (!(GAP_BASES as readonly string[]).includes(basisRaw)) continue;
+    const basis = basisRaw as GapBasis;
     const method = optionalText(record.method) ?? undefined;
     const object = optionalText(record.object) ?? undefined;
+
+    // matrix_hole 必须带方法/对象，且必须落在输入矩阵的合法词条与真实空缺上。
+    if (basis === 'matrix_hole') {
+      if (!method || !object) continue;
+      if (input.matrix) {
+        const methodAllowed = input.matrix.methods.includes(method);
+        const objectAllowed = input.matrix.objects.includes(object);
+        if (!methodAllowed || !objectAllowed) continue;
+        const covered = input.matrix.cells.some(
+          (cell) => cell.method === method && cell.object === object
+        );
+        if (covered) continue;
+      }
+    }
 
     if (basis === 'cross_topic_gap') {
       const adjacentId = toId(record.adjacent_topic_id);

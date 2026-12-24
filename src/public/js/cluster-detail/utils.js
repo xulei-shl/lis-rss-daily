@@ -43,6 +43,11 @@ export const GAP_STATE_LABELS = {
   unaddressed: '仍无人回应'
 };
 
+export const GAP_SCOPE_LABELS = {
+  subtopic: '子课题级',
+  topic: '主题级'
+};
+
 export function buildArticleIndex(detail) {
   const index = {};
   (detail.angles || []).forEach((angle) => {

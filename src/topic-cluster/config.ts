@@ -159,4 +159,6 @@ export const CLUSTER_LIMITS = Object.freeze({
   insightEvidenceCap: 12,
   /** 主题内洞察：每份报告挂载的空白数量与成熟度评估上限 */
   insightGapCap: 16,
+  /** 空白对账去重：embedding 余弦相似度达到该阈值视为重复条目 */
+  gapDedupeThreshold: 0.92,
 });

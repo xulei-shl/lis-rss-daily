@@ -28,12 +28,18 @@ import { listTopicMetrics } from '../repo/metrics.js';
 import { listThreadArticles, listThreads, updateThreadNarrative } from '../repo/threads.js';
 import { getTopicById } from '../repo/topics.js';
 import { getArticleBriefs } from '../source.js';
+import { resolvePromptFingerprint } from '../../api/system-prompts.js';
 import { describePackedInput, packAnalysisInput, type PackedAnalysisInput } from './analysis-payload.js';
 import { buildRelatedTopicCandidates } from './related-topics.js';
-import { materializeTopicGaps } from './gap-materializer.js';
+import {
+  ensureTopicGapsMaterialized,
+  materializeTopicGaps,
+  type GapSyncResult,
+} from './gap-materializer.js';
 import { blobToVector, centroidOf } from '../domain/vector.js';
 import { buildMatrix } from './matrix.js';
 import { loadTopicMembers } from './member-view.js';
+import { buildMetricsFingerprint } from './metrics-builder.js';
 import { buildParadigmDomains, type ParadigmDomain } from './paradigm.js';
 
 const log = logger.child({ module: 'topic-cluster/analysis-runner' });
@@ -152,9 +158,16 @@ export async function runTopicAnalysis(
     budget: CLUSTER_CONFIG.analysisInputCharBudget,
   });
 
+  const [phaseAPromptFingerprint, phaseBPromptFingerprint] = await Promise.all([
+    resolvePromptFingerprint(dbTopic.user_id, 'cluster_analysis_synthesis'),
+    resolvePromptFingerprint(dbTopic.user_id, 'cluster_analysis_paradigm'),
+  ]);
   const inputHash = computeInputHash({
     topicId,
     name: dbTopic.name,
+    keywords,
+    metricsSignature: buildMetricsFingerprint(metricRows),
+    promptSignature: `phaseA:${phaseAPromptFingerprint}|phaseB:${phaseBPromptFingerprint}`,
     memberIds: members.map((member) => member.articleId),
     facetTexts: members.map((member) => buildFacetSignature(member)),
     angleKeys: threads.map((thread) => `${thread.angle_key}:${thread.pattern_type}`),
@@ -172,7 +185,80 @@ export async function runTopicAnalysis(
 
   if (!options.force && previous && previous.input_hash === inputHash) {
     if (previous.status === 'ok') {
-      return { topicId, status: 'ok', angleCount: threads.length, gapCount: 0, error: null };
+      if (!previousResult) {
+        return { topicId, status: 'ok', angleCount: threads.length, gapCount: 0, error: null };
+      }
+      // 上次分析成功但空白物化可能失败过：这里校验并重试，不再无声吞掉。
+      const sync = await syncTopicGaps({
+        topicId,
+        dbTopic,
+        members,
+        gaps: previousResult.gaps,
+        inputHash,
+      });
+      if (sync.ok) {
+        return {
+          topicId,
+          status: 'ok',
+          angleCount: previousResult.angles.length,
+          gapCount: previousResult.gaps.length,
+          error: null,
+        };
+      }
+      await persistAnalysis(
+        topicId,
+        members.length,
+        matrix,
+        inputHash,
+        'partial',
+        `gaps_materialize: ${sync.error}`,
+        previousResult
+      );
+      log.warn({ topicId, error: sync.error }, '分析结果命中缓存但空白物化未同步，已标记 partial 等待重试');
+      return {
+        topicId,
+        status: 'partial',
+        angleCount: previousResult.angles.length,
+        gapCount: previousResult.gaps.length,
+        error: sync.error,
+      };
+    }
+    // 阶段 A+B 已成功、仅空白物化失败：只重试物化，不再调用 LLM。
+    if (previous.status === 'partial' && previousResult && previousResult.phaseBStatus === 'ok') {
+      const sync = await syncTopicGaps({
+        topicId,
+        dbTopic,
+        members,
+        gaps: previousResult.gaps,
+        inputHash,
+      });
+      if (sync.ok) {
+        await persistAnalysis(topicId, members.length, matrix, inputHash, 'ok', null, previousResult);
+        return {
+          topicId,
+          status: 'ok',
+          angleCount: previousResult.angles.length,
+          gapCount: previousResult.gaps.length,
+          error: null,
+        };
+      }
+      await persistAnalysis(
+        topicId,
+        members.length,
+        matrix,
+        inputHash,
+        'partial',
+        `gaps_materialize: ${sync.error}`,
+        previousResult
+      );
+      log.warn({ topicId, error: sync.error }, '空白物化重试失败，保留 partial 等待下一轮重试');
+      return {
+        topicId,
+        status: 'partial',
+        angleCount: previousResult.angles.length,
+        gapCount: previousResult.gaps.length,
+        error: sync.error,
+      };
     }
     // 阶段 A 已成功、阶段 B 失败：只重跑 B，不再花一次阶段 A 的 token。
     if (previous.status === 'partial' && previousResult && previousResult.phaseBStatus !== 'ok') {
@@ -275,20 +361,37 @@ async function runPhaseB(args: {
       synthesis: args.phaseA.synthesis,
       relatedTopics: args.packed.relatedTopics,
       paradigmDomains: args.paradigmDomains,
+      matrix: args.matrix,
     });
 
     const result = mergeAnalysisResult(args.phaseA, phaseB, 'ok');
+    const gapSync = await syncTopicGaps({
+      topicId: args.topicId,
+      dbTopic: args.dbTopic,
+      members: args.members,
+      gaps: result.gaps,
+      inputHash: args.inputHash,
+    });
     await persistAnalysis(
       args.topicId,
       args.members.length,
       args.matrix,
       args.inputHash,
-      'ok',
-      null,
+      gapSync.ok ? 'ok' : 'partial',
+      gapSync.ok ? null : `gaps_materialize: ${gapSync.error}`,
       result
     );
     await applyAngleNarratives(args.threads, result);
-    await safeMaterializeGaps(args, phaseB.gaps);
+    if (!gapSync.ok) {
+      log.warn({ topicId: args.topicId, error: gapSync.error }, '阶段 B 已产出但空白物化失败，保留 partial 等待重试');
+      return {
+        topicId: args.topicId,
+        status: 'partial',
+        angleCount: result.angles.length,
+        gapCount: result.gaps.length,
+        error: gapSync.error,
+      };
+    }
 
     return {
       topicId: args.topicId,
@@ -326,35 +429,41 @@ async function runPhaseB(args: {
 }
 
 /**
- * 空白物化是分析之后的二级索引：失败只告警，不回滚已成功的阶段 A/B 结果。
- * 下一次分析成功会重新物化。
+ * 空白物化是分析之后的二级索引：失败不回滚已成功的阶段 A/B 结果，
+ * 但会把分析状态降为 partial 并在下一轮只重试物化（不再调用 LLM）。
  */
-async function safeMaterializeGaps(
-  args: {
-    topicId: number;
-    dbTopic: NonNullable<Awaited<ReturnType<typeof getTopicById>>>;
-    matrix: ReturnType<typeof buildMatrix>;
-    members: Awaited<ReturnType<typeof loadTopicMembers>>['members'];
-    inputHash: string;
-  },
-  gaps: AnalysisResult['gaps']
-): Promise<void> {
+async function syncTopicGaps(args: {
+  topicId: number;
+  dbTopic: NonNullable<Awaited<ReturnType<typeof getTopicById>>>;
+  members: Awaited<ReturnType<typeof loadTopicMembers>>['members'];
+  gaps: AnalysisResult['gaps'];
+  inputHash: string;
+}): Promise<GapSyncResult> {
   try {
     const centroid = args.dbTopic.centroid ? blobToVector(args.dbTopic.centroid) : null;
-    await materializeTopicGaps({
+    const result = await ensureTopicGapsMaterialized({
       userId: args.dbTopic.user_id,
       setVersion: args.dbTopic.set_version,
       topicId: args.topicId,
-      gaps,
+      gaps: args.gaps,
       members: args.members,
       topicCentroid: centroid,
       sourceAnalysisHash: args.inputHash,
     });
+    if (!result.ok) {
+      log.warn(
+        { topicId: args.topicId, error: result.error },
+        '研究空白物化失败；分析结果已保留，等待下一轮重试'
+      );
+    }
+    return result;
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     log.warn(
-      { topicId: args.topicId, error: error instanceof Error ? error.message : String(error) },
-      '研究空白物化失败；分析结果已保留，下次成功后重试'
+      { topicId: args.topicId, error: message },
+      '研究空白物化异常；分析结果已保留，等待下一轮重试'
     );
+    return { ok: false, retried: true, error: message };
   }
 }
 
@@ -409,9 +518,13 @@ async function markFailed(
 
 /* ── 输入指纹与回填 ── */
 
-function computeInputHash(input: {
+export function computeInputHash(input: {
   topicId: number;
   name: string;
+  keywords: string[];
+  metricsSignature: string;
+  /** 阶段 A/B 当前生效提示词模板指纹（DB 覆盖或内置默认） */
+  promptSignature: string;
   memberIds: number[];
   facetTexts: string[];
   angleKeys: string[];
@@ -419,9 +532,12 @@ function computeInputHash(input: {
   relatedTopicSignature: string[];
 }): string {
   const hash = createHash('sha256');
-  // 关联分析与跨主题空白契约升级后，旧缓存必须失效并重算。
-  hash.update(`contract:v3|topic:${input.topicId}|name:${input.name}`);
+  // 提示词模板指纹、关联分析、跨主题空白契约以及指标/时效指纹升级后，旧缓存必须失效并重算。
+  hash.update(`contract:v5|topic:${input.topicId}|name:${input.name}`);
+  hash.update(`|keywords:${input.keywords.join(',')}`);
   hash.update(`|facet:${CLUSTER_CONFIG.facetContractVersion}`);
+  hash.update(`|metrics:${input.metricsSignature}`);
+  hash.update(`|prompt:${input.promptSignature}`);
   hash.update(`|members:${input.memberIds.join(',')}`);
   hash.update(`|angles:${input.angleKeys.join(',')}`);
   hash.update(`|representatives:${input.representativeIds.join(',')}`);

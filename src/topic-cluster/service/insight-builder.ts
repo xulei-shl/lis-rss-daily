@@ -24,6 +24,7 @@ import type {
 } from '../llm/insight.js';
 import type { InsightMemberRef } from '../repo/insights.js';
 import { refKey } from '../repo/insights.js';
+import { dedupeGaps } from './gap-reconcile.js';
 
 export interface InsightCluster {
   key: string;
@@ -87,8 +88,23 @@ export function buildTopicInsightClusters(
 
   if (components.length === 0) return [];
 
-  const topicGaps = input.gaps.filter((gap) => gap.topic_id === topic.id);
-  const hasSubtopicScope = topicGaps.some((gap) => gap.scope === 'subtopic');
+  // 统一读取空白账本并跨轨去重：scope 仅标记来源（子课题 / 主题级），不再按 scope 一刀切过滤
+  const topicGaps = dedupeGaps(
+    input.gaps
+      .filter((gap) => gap.topic_id === topic.id)
+      .map((row) => ({
+        row,
+        id: row.id,
+        gap: row.gap,
+        basis: row.basis,
+        scope: row.scope === 'subtopic' ? ('subtopic' as const) : ('topic' as const),
+        subtopicKey: row.subtopic_key ? row.subtopic_key.replace(/^rv-/, '') : null,
+        method: row.method,
+        object: row.object,
+        evidenceArticleIds: parseEvidenceIds(row.evidence_ids_json),
+        embedding: row.embedding ? blobToVector(row.embedding) : null,
+      }))
+  ).map((entry) => entry.gap.row);
 
   const baseClusters = components
     .map((component) => {
@@ -117,11 +133,6 @@ export function buildTopicInsightClusters(
   // 挂载空白：分面空白按 subtopic_key 精确入簇；宏观空白优先按 subtopic_key，其次按质心相似度入最相近元簇
   for (const gap of topicGaps) {
     const gapScope = gap.scope === 'subtopic' ? 'subtopic' : 'topic';
-    // 已有子主题独立 LLM 空白时，忽略宏观阶段 B 的旧 limitation 空白以减少重复与噪音
-    if (hasSubtopicScope && gapScope === 'topic' && gap.basis === 'limitation') {
-      continue;
-    }
-
     const gapNormKey = gap.subtopic_key ? gap.subtopic_key.replace(/^rv-/, '') : null;
     const gapVector = gap.embedding ? blobToVector(gap.embedding) : null;
 
@@ -199,10 +210,7 @@ export function buildTopicInsightClusters(
       .map((node) => refKey(node.ref))
       .sort();
 
-    const includeLimitations = !hasSubtopicScope;
-    const reviews = cluster.members.map((node) =>
-      toReviewInput(node.review, topicName, includeLimitations)
-    );
+    const reviews = cluster.members.map((node) => toReviewInput(node.review, topicName));
 
     const gaps: InsightGapInput[] = selectedGapEntries.map(({ gap, sourceReview }) => ({
       id: gap.id,
@@ -214,6 +222,8 @@ export function buildTopicInsightClusters(
       topicName,
       method: gap.method,
       object: gap.object,
+      maturityState: normalizeMaturityState(gap.maturity_state),
+      maturityReason: gap.maturity_reason ?? null,
     }));
 
     return {
@@ -235,14 +245,12 @@ export function buildTopicInsightClusters(
 
 function toReviewInput(
   review: ClusterTopicReviewsSelection,
-  topicName: string,
-  includeLimitations: boolean
+  topicName: string
 ): InsightReviewInput {
   const parsed = parseReview(review.review_json);
   const sections: Record<string, string> = {};
   if (parsed) {
     for (const [key, value] of Object.entries(parsed.sections)) {
-      if (!includeLimitations && key === 'limitations') continue;
       if (value && typeof value === 'object' && 'text' in value && typeof value.text === 'string') {
         sections[key] = value.text;
       }
@@ -267,6 +275,24 @@ function parseReview(raw: string): DeepReview | null {
 }
 
 export { refKey };
+
+function normalizeMaturityState(
+  value: string | null
+): 'opening' | 'closing' | 'unaddressed' | null {
+  return value === 'opening' || value === 'closing' || value === 'unaddressed' ? value : null;
+}
+
+function parseEvidenceIds(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((item) => Number(item)).filter((id) => Number.isFinite(id))
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);

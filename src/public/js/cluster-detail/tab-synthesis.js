@@ -9,6 +9,7 @@ import {
   renderInlineNoticeChip,
   countInsufficientReviewSections,
   GAP_STATE_LABELS,
+  GAP_SCOPE_LABELS,
   BASIS_LABELS
 } from './utils.js';
 
@@ -127,14 +128,7 @@ export function renderReviews(detail, articleIndex) {
           '</details>'
         : '';
 
-      const reviewGaps = (review.gaps && review.gaps.length > 0)
-        ? review.gaps
-        : ((detail.analysis && detail.analysis.gaps) || []).filter((g) => {
-            if (!g.subtopicKey) return false;
-            const k1 = g.subtopicKey.replace(/^rv-/, '');
-            const k2 = (review.subtopicKey || review.reviewKey || '').replace(/^rv-/, '');
-            return k1 === k2;
-          });
+      const reviewGaps = Array.isArray(review.gaps) ? review.gaps : [];
 
       const gapsHtml = reviewGaps.length > 0
         ? '<div class="cluster-review-gaps">' +
@@ -272,9 +266,23 @@ function renderSubtopicGap(gap, rIdx, gIdx, articleIndex) {
     : '';
 
   const basisKey = gap.basis || 'limitation';
+  const scopeLabel = GAP_SCOPE_LABELS[gap.scope] || (gap.scope === 'subtopic' ? '子课题级' : '主题级');
+  const methodObject = gap.method && gap.object
+    ? '<span class="cluster-tag cluster-tag-subtle cluster-gap-method-object">' +
+        escapeHtml(gap.method) + ' <span class="hole-cross">×</span> ' + escapeHtml(gap.object) +
+      '</span>'
+    : '';
+  const maturityBadge = gap.maturityState
+    ? '<span class="gap-state-tag gap-state-' + escapeHtml(gap.maturityState) + '" title="' +
+        escapeHtml(gap.maturityReason || '') + '">' +
+        escapeHtml(GAP_STATE_LABELS[gap.maturityState] || gap.maturityState) +
+      '</span>'
+    : '';
   const basisBadge = '<span class="cluster-gap-basis-badge basis-' + basisKey + '">' +
     escapeHtml(BASIS_LABELS[gap.basis] || gap.basis) +
-  '</span>';
+  '</span>' +
+  '<span class="cluster-tag cluster-tag-subtle cluster-gap-scope">' + escapeHtml(scopeLabel) + '</span>' +
+  methodObject + maturityBadge;
 
   return (
     '<div class="cluster-gap-entry">' +

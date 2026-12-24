@@ -19,7 +19,7 @@
 
 ## 本主题的成员研究空白（只能引用这些 id）
 
-每条空白包含 `scope`（`subtopic` = 子课题独立 LLM 分析空白；`topic` = 主题级矩阵/跨主题/时效空白）及可选来源 `sourceReviewId` / `subtopicTitle`。
+每条空白包含 `scope`（`subtopic` = 子课题独立 LLM 分析空白；`topic` = 主题级矩阵/跨主题/时效空白）、可选来源 `sourceReviewId` / `subtopicTitle`、结构化字段 `method` / `object`，以及上一次洞察回写的 `maturityState` / `maturityReason`（首次评估为 null）。
 {{GAPS_JSON}}
 
 ## 上一次报告（增量时使用）

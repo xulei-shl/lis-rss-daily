@@ -10,12 +10,17 @@
 
 import type { AnalysisGap } from '../llm/analysis.js';
 import { CLUSTER_CONFIG } from '../config.js';
-import { groupSubtopics } from '../domain/chaining.js';
 import { shortHash } from '../domain/hash.js';
 import { blobToVector, centroidOf, dotNormalized, vectorToBlob } from '../domain/vector.js';
 import { listFacetsByArticleIds } from '../repo/facets.js';
-import { replaceTopicGaps, type GapWriteRow } from '../repo/gaps.js';
+import {
+  listActiveTopicScopeGaps,
+  replaceTopicGaps,
+  type GapWriteRow,
+} from '../repo/gaps.js';
+import { listActiveReviewsByTopic } from '../repo/reviews.js';
 import type { TopicMemberView } from './member-view.js';
+import { partitionReviewGroups, resolveSubtopicTargets } from './review-builder.js';
 
 export interface MaterializeGapsInput {
   userId: number;
@@ -25,6 +30,55 @@ export interface MaterializeGapsInput {
   members: TopicMemberView[];
   topicCentroid: Float32Array | null;
   sourceAnalysisHash: string;
+}
+
+export interface GapSyncResult {
+  ok: boolean;
+  /** 是否因检测到 active 行与当前分析不同步而重新执行了物化 */
+  retried: boolean;
+  error: string | null;
+}
+
+/**
+ * 判断物化表的 active topic 级空白是否与当前分析结果同步。
+ *
+ * - 当前结果有空白：至少存在 active 行，且全部行都来自同一分析指纹；
+ *   （相同文本去重会合并行，不能用行数严格等于 gaps.length）
+ * - 当前结果为空：必须没有任何 active topic 级行（上次可能失败而残留旧行）
+ */
+export function areTopicGapsMaterialized(
+  rows: ReadonlyArray<{ source_analysis_hash: string }>,
+  expectedHash: string,
+  expectedGapCount: number
+): boolean {
+  if (expectedGapCount === 0) return rows.length === 0;
+  return rows.length > 0 && rows.every((row) => row.source_analysis_hash === expectedHash);
+}
+
+/**
+ * 确保空白物化与已缓存/新产出的分析同步；不同步时重试物化。
+ *
+ * 用于两个入口：
+ *   1. 阶段 B 成功后首次物化；
+ *   2. 早退命中分析缓存时校验上次物化是否成功（失败不再永久沉默）。
+ */
+export async function ensureTopicGapsMaterialized(
+  input: MaterializeGapsInput
+): Promise<GapSyncResult> {
+  const active = await listActiveTopicScopeGaps(input.topicId);
+  if (areTopicGapsMaterialized(active, input.sourceAnalysisHash, input.gaps.length)) {
+    return { ok: true, retried: false, error: null };
+  }
+  try {
+    await materializeTopicGaps(input);
+    return { ok: true, retried: true, error: null };
+  } catch (error) {
+    return {
+      ok: false,
+      retried: true,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export async function materializeTopicGaps(input: MaterializeGapsInput): Promise<number> {
@@ -44,26 +98,18 @@ export async function materializeTopicGaps(input: MaterializeGapsInput): Promise
     }
   }
 
-  // 划分二级子课题分面，以便将空白精准挂载到所属的专门子课题
-  const subtopics = input.members.length > 0
-    ? groupSubtopics(
-        input.members.map((m) => ({
-          articleId: m.articleId,
-          vector: m.vector,
-          eventDate: m.eventDate,
-          precision: m.precision,
-          methodKeys: m.methodKeys,
-          objectKeys: m.objectKeys,
-        })),
-        CLUSTER_CONFIG.subtopicThreshold
-      )
-    : [];
-
-  const subtopicMemberSets = subtopics.map((s) => ({
-    key: s.subtopicKey,
-    centroid: s.centroid,
-    memberIds: new Set(s.members.map((m) => m.articleId)),
-  }));
+  // 划分二级子课题分面，以便将空白精准挂载到所属的专门子课题。
+  // 使用与深度综述相同的划分与稳定 review_key 匹配，避免归属 key 随周度重聚类漂移。
+  const partitions = partitionReviewGroups(input.members);
+  const existingReviews =
+    partitions.length > 0 ? await listActiveReviewsByTopic(input.topicId) : [];
+  const subtopicMemberSets = resolveSubtopicTargets(partitions, existingReviews).map(
+    (target) => ({
+      key: target.key,
+      centroid: target.centroid,
+      memberIds: new Set(target.memberIds),
+    })
+  );
 
   const rows: GapWriteRow[] = input.gaps.map((gap) => {
     const vectors = gap.evidenceArticleIds
@@ -116,6 +162,9 @@ export async function materializeTopicGaps(input: MaterializeGapsInput): Promise
       basis: gap.basis,
       method: gap.method ?? null,
       object: gap.object ?? null,
+      evidenceScope: gap.evidenceScope === 'adjacent' ? 'adjacent' : 'topic',
+      adjacentTopicId: gap.adjacentTopicId ?? null,
+      adjacentTopicName: gap.adjacentTopicName ?? null,
       evidenceIds: gap.evidenceArticleIds,
       embedding: embedding ? vectorToBlob(embedding) : null,
       embeddingDim: embedding ? embedding.length : null,

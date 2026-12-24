@@ -81,6 +81,15 @@ export async function updateReview(
     .execute();
 }
 
+/** 记录子课题空白最近一次成功生成（含空结果）的输入指纹，供缓存命中判定 */
+export async function setReviewGapsInputHash(id: number, inputHash: string): Promise<void> {
+  await getDb()
+    .updateTable('cluster_topic_reviews')
+    .set({ gaps_input_hash: inputHash })
+    .where('id', '=', id)
+    .execute();
+}
+
 export async function supersedeReview(id: number, supersededBy: number | null = null): Promise<void> {
   await getDb()
     .updateTable('cluster_topic_reviews')

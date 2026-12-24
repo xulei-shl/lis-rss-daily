@@ -366,8 +366,8 @@ export const PROMPT_VARIABLES: Record<string, Record<string, VariableDescription
       required: true,
     },
     GROUP_STATS: {
-      description: '子簇文献数、时间范围、主要方法与对象',
-      source: '规则计算（二次聚类）',
+      description: '子簇文献数、时间范围、主要方法与对象，并附加全主题矩阵/时效/主题级空白上下文',
+      source: '规则计算（二次聚类）+ 主题级上下文',
       required: true,
     },
     EVIDENCE_JSON: {
@@ -402,8 +402,8 @@ export const PROMPT_VARIABLES: Record<string, Record<string, VariableDescription
       required: true,
     },
     SUBTOPIC_STATS: {
-      description: '子课题规模、时间范围及局部方法×对象分布与空缺格',
-      source: '规则计算（局部矩阵与频次）',
+      description: '子课题规模、时间范围、局部方法×对象分布与空缺格，并附加全主题矩阵/时效/已有空白摘要',
+      source: '规则计算（局部矩阵与频次）+ 主题级上下文',
       required: true,
     },
     REVIEW_CONTEXT: {
@@ -433,7 +433,7 @@ export const PROMPT_VARIABLES: Record<string, Record<string, VariableDescription
       required: true,
     },
     GAPS_JSON: {
-      description: '成员研究空白（文本、依据、来源范围与所属子课题）',
+      description: '成员研究空白（文本、依据、来源范围、所属子课题、方法/对象与上次成熟度）',
       source: 'cluster_topic_gaps',
       required: true,
     },

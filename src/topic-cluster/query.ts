@@ -13,6 +13,7 @@
 import {
   getDb,
   type ClusterInsightReportsSelection,
+  type ClusterTopicGapsSelection,
   type ClusterTopicReviewsSelection,
   type ClusterTopicsSelection,
   type ThreadArticlesSelection,
@@ -21,6 +22,7 @@ import type { AnalysisStatus } from './config.js';
 import type { Trend } from './domain/metrics.js';
 import {
   emptyAnalysisResult,
+  type AnalysisGap,
   type AnalysisResult,
   type GapBasis,
   type RelatedTopicAssessment,
@@ -59,6 +61,7 @@ import { listPublishedInsightReports } from './repo/insights.js';
 import { listTopicDocuments } from './repo/documents.js';
 import { listReviewsByTopic } from './repo/reviews.js';
 import { listActiveGapsByTopic } from './repo/gaps.js';
+import { dedupeGaps } from './service/gap-reconcile.js';
 import type { DeepReview } from './llm/review.js';
 import type { InsightReport } from './llm/insight.js';
 
@@ -165,10 +168,12 @@ export async function listTopicCards(params: TopicListParams = {}): Promise<Topi
 
   const rows = await listQuery.orderBy('t.id', 'asc').limit(limit).offset(offset).execute();
 
+  const gapCountByTopic = await countActiveGapsByTopics(rows.map((row) => row.id));
+
   return {
     setVersion: active.version,
     total,
-    items: rows.map((row) => toTopicCard(row)),
+    items: rows.map((row) => toTopicCard(row, gapCountByTopic.get(row.id) ?? 0)),
   };
 }
 
@@ -243,15 +248,28 @@ export interface TopicReviewSection {
   insufficient: boolean;
 }
 
-export interface TopicReviewGapItem {
+export interface TopicGapItem {
+  id: number;
   gapKey: string;
   gap: string;
   basis: string;
-  scope?: 'topic' | 'subtopic';
+  scope: 'topic' | 'subtopic';
+  /** 归属子课题 key（已规范化为无 rv- 前缀）；无归属时为 null */
+  subtopicKey: string | null;
   method: string | null;
   object: string | null;
   evidenceArticleIds: number[];
+  evidenceScope: 'topic' | 'adjacent';
+  adjacentTopicId: number | null;
+  adjacentTopicName: string | null;
+  /** 最近一次洞察报告回写的空白成熟度（opening / closing / unaddressed） */
+  maturityState: string | null;
+  maturityReason: string | null;
+  maturityUpdatedAt: string | null;
 }
+
+/** 兼容旧命名：综述卡片下的空白与主题级空白同源同结构 */
+export type TopicReviewGapItem = TopicGapItem;
 
 export interface TopicReviewItem {
   id: number;
@@ -328,6 +346,8 @@ export interface TopicDetail {
   analysisStatus: AnalysisStatus | 'missing';
   analysisError: string | null;
   analysis: AnalysisResult | null;
+  /** 研究空白账本（cluster_topic_gaps active 行）：Tab1 / Tab3 / 文档共用的唯一来源 */
+  gaps: TopicGapItem[];
   matrix: MatrixResult | null;
   angles: TopicAngle[];
   /** 未构成线索、平铺展示的文章（设计文档 §7.5 的降级路径） */
@@ -395,9 +415,16 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
     listTopicDocuments(topic.id),
   ]);
 
-  const analysis = parseAnalysis(analysisRow?.analysis_json ?? null);
-  const gapArticleIds = (analysis?.gaps || []).flatMap((gap) => gap.evidenceArticleIds || []);
-  const activeGapEvidenceIds = gapRows.flatMap((r) => parseNumberArray(r.evidence_ids_json));
+  const parsedAnalysis = parseAnalysis(analysisRow?.analysis_json ?? null);
+  const ledgerGaps = dedupeGapRows(gapRows);
+  // analysis_json.gaps 不再作为读取事实源：兼容字段改为从空白账本派生（仅主题级）
+  const analysis: AnalysisResult | null = parsedAnalysis
+    ? {
+        ...parsedAnalysis,
+        gaps: ledgerGaps.filter((gap) => gap.scope === 'topic').map(toAnalysisGap),
+      }
+    : null;
+  const ledgerGapEvidenceIds = ledgerGaps.flatMap((gap) => gap.evidenceArticleIds);
   const relatedTopicsReviewed =
     analysis?.phaseBStatus === 'ok' && hasStoredRelatedTopics(analysisRow?.analysis_json);
   const adjacentBase = buildAdjacentTopics({
@@ -412,8 +439,7 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
   const allNeededArticleIds = [
     ...new Set([
       ...members.map((member) => member.articleId),
-      ...gapArticleIds,
-      ...activeGapEvidenceIds,
+      ...ledgerGapEvidenceIds,
       ...adjacentEvidenceIds,
     ]),
   ];
@@ -518,14 +544,13 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
     })
     .sort((a, b) => (a.eventDate ?? '').localeCompare(b.eventDate ?? ''));
 
-  const hasSubtopicGaps = gapRows.some((g) => g.scope === 'subtopic');
   const reviewTitleById: Record<number, string> = {};
   for (const row of reviewRows) reviewTitleById[row.id] = row.title;
   const gapTextById: Record<number, string> = {};
   for (const row of gapRows) gapTextById[row.id] = row.gap;
   const refTitles = { reviews: reviewTitleById, gaps: gapTextById };
   const uniqueEvidenceIds = [
-    ...new Set([...gapArticleIds, ...activeGapEvidenceIds, ...adjacentEvidenceIds]),
+    ...new Set([...ledgerGapEvidenceIds, ...adjacentEvidenceIds]),
   ];
 
   return {
@@ -544,6 +569,7 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
     analysisStatus: (analysisRow?.status as AnalysisStatus | undefined) ?? 'missing',
     analysisError: analysisRow?.error_message ?? null,
     analysis,
+    gaps: ledgerGaps,
     matrix: parseMatrix(analysisRow?.matrix_json ?? null),
     angles,
     looseArticles,
@@ -593,22 +619,9 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
     reviews: reviewRows
       .map((row) => {
         const normKey = row.review_key.replace(/^rv-/, '');
-        const matchingGaps = gapRows
-          .filter((g) => {
-            if (hasSubtopicGaps && g.scope !== 'subtopic') return false;
-            if (!g.subtopic_key) return false;
-            const normSub = g.subtopic_key.replace(/^rv-/, '');
-            return normSub === normKey;
-          })
-          .map((g) => ({
-            gapKey: g.gap_key,
-            gap: g.gap,
-            basis: g.basis,
-            scope: (g.scope === 'subtopic' ? 'subtopic' : 'topic') as 'topic' | 'subtopic',
-            method: g.method,
-            object: g.object,
-            evidenceArticleIds: parseNumberArray(g.evidence_ids_json),
-          }));
+        const matchingGaps = ledgerGaps.filter(
+          (gap) => gap.subtopicKey !== null && gap.subtopicKey === normKey
+        );
         return toTopicReview(row, matchingGaps);
       })
       .filter((review): review is TopicReviewItem => review !== null),
@@ -1117,6 +1130,86 @@ function hasStoredRelatedTopics(raw: string | null | undefined): boolean {
   }
 }
 
+export function toTopicGapItem(row: ClusterTopicGapsSelection): TopicGapItem {
+  return {
+    id: row.id,
+    gapKey: row.gap_key,
+    gap: row.gap,
+    basis: row.basis,
+    scope: row.scope === 'subtopic' ? 'subtopic' : 'topic',
+    subtopicKey: row.subtopic_key ? row.subtopic_key.replace(/^rv-/, '') : null,
+    method: row.method,
+    object: row.object,
+    evidenceArticleIds: parseNumberArray(row.evidence_ids_json),
+    evidenceScope: row.evidence_scope === 'adjacent' ? 'adjacent' : 'topic',
+    adjacentTopicId: row.adjacent_topic_id ?? null,
+    adjacentTopicName: row.adjacent_topic_name ?? null,
+    maturityState: row.maturity_state ?? null,
+    maturityReason: row.maturity_reason ?? null,
+    maturityUpdatedAt: row.maturity_updated_at ?? null,
+  };
+}
+
+/** 账本行 → 展示条目，并在跨轨（主题级/子课题级）层面合并重复空白与证据 */
+function dedupeGapRows(rows: ClusterTopicGapsSelection[]): TopicGapItem[] {
+  const deduped = dedupeGaps(
+    rows.map((row) => ({
+      row,
+      id: row.id,
+      gap: row.gap,
+      basis: row.basis,
+      scope: row.scope === 'subtopic' ? ('subtopic' as const) : ('topic' as const),
+      subtopicKey: row.subtopic_key ? row.subtopic_key.replace(/^rv-/, '') : null,
+      method: row.method,
+      object: row.object,
+      evidenceArticleIds: parseNumberArray(row.evidence_ids_json),
+      embedding: row.embedding ? blobToVector(row.embedding) : null,
+    }))
+  );
+  return deduped.map((entry) => ({
+    ...toTopicGapItem(entry.gap.row),
+    evidenceArticleIds: entry.evidenceArticleIds,
+  }));
+}
+
+/** 把账本中的主题级空白映射回 AnalysisGap 兼容结构（供旧读取方使用） */
+export function toAnalysisGap(gap: TopicGapItem): AnalysisGap {
+  return {
+    gap: gap.gap,
+    basis: gap.basis as GapBasis,
+    evidenceArticleIds: gap.evidenceArticleIds,
+    evidenceScope: gap.evidenceScope,
+    ...(gap.method ? { method: gap.method } : {}),
+    ...(gap.object ? { object: gap.object } : {}),
+    ...(gap.adjacentTopicId !== null
+      ? { adjacentTopicId: gap.adjacentTopicId, adjacentTopicName: gap.adjacentTopicName ?? undefined }
+      : {}),
+  };
+}
+
+async function countActiveGapsByTopics(topicIds: number[]): Promise<Map<number, number>> {
+  if (topicIds.length === 0) return new Map();
+  const rows = await getDb()
+    .selectFrom('cluster_topic_gaps')
+    .selectAll()
+    .where('topic_id', 'in', topicIds)
+    .where('status', '=', 'active')
+    .orderBy('id', 'asc')
+    .execute();
+  const grouped = new Map<number, typeof rows>();
+  for (const row of rows) {
+    const list = grouped.get(row.topic_id) ?? [];
+    list.push(row);
+    grouped.set(row.topic_id, list);
+  }
+  const counts = new Map<number, number>();
+  for (const [topicId, list] of grouped) {
+    // 卡片计数与详情读路径一致：按对账规则去重后计数
+    counts.set(topicId, dedupeGapRows(list).length);
+  }
+  return counts;
+}
+
 function toTopicCard(row: {
   id: number;
   slug: string;
@@ -1132,7 +1225,7 @@ function toTopicCard(row: {
   analysis_status: string | null;
   analysis_json: string | null;
   thread_count: number | bigint | string;
-}): TopicCard {
+}, activeGapCount: number): TopicCard {
   const analysis = parseAnalysis(row.analysis_json);
   return {
     id: row.id,
@@ -1150,7 +1243,7 @@ function toTopicCard(row: {
     overview: analysis?.overview ?? null,
     trend: analysis?.trend?.direction ?? null,
     angleCount: analysis ? analysis.angles.length : null,
-    gapCount: analysis ? analysis.gaps.length : null,
+    gapCount: analysis ? activeGapCount : null,
     threadCount: Number(row.thread_count ?? 0),
   };
 }
@@ -1167,9 +1260,8 @@ function parseAnalysis(raw: string | null | undefined): AnalysisResult | null {
       synthesis: parsed.synthesis ?? base.synthesis,
       angles: Array.isArray(parsed.angles) ? parsed.angles : [],
       trend: parsed.trend ?? base.trend,
-      gaps: Array.isArray(parsed.gaps)
-        ? parsed.gaps.map((gap) => ({ ...gap, basis: gap.basis as GapBasis }))
-        : [],
+      // 研究空白统一从 cluster_topic_gaps 账本读取，不再信任 analysis_json.gaps
+      gaps: [],
       consensus: Array.isArray(parsed.consensus) ? parsed.consensus : [],
       controversies: Array.isArray(parsed.controversies) ? parsed.controversies : [],
       historySummary: typeof parsed.historySummary === 'string' ? parsed.historySummary : null,

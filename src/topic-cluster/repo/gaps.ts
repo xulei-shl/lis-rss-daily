@@ -21,6 +21,10 @@ export interface GapWriteRow {
   basis: string;
   method: string | null;
   object: string | null;
+  /** 证据范围（默认 topic）；跨主题空白写 adjacent */
+  evidenceScope?: 'topic' | 'adjacent';
+  adjacentTopicId?: number | null;
+  adjacentTopicName?: string | null;
   evidenceIds: number[];
   embedding: Buffer | null;
   embeddingDim: number | null;
@@ -59,6 +63,9 @@ export async function replaceTopicGaps(
           basis: row.basis,
           method: row.method,
           object: row.object,
+          evidence_scope: row.evidenceScope ?? 'topic',
+          adjacent_topic_id: row.adjacentTopicId ?? null,
+          adjacent_topic_name: row.adjacentTopicName ?? null,
           evidence_ids_json: JSON.stringify(row.evidenceIds),
           embedding: row.embedding,
           embedding_dim: row.embeddingDim,
@@ -74,10 +81,16 @@ export async function replaceTopicGaps(
             basis: row.basis,
             method: row.method,
             object: row.object,
+            evidence_scope: row.evidenceScope ?? 'topic',
+            adjacent_topic_id: row.adjacentTopicId ?? null,
+            adjacent_topic_name: row.adjacentTopicName ?? null,
             evidence_ids_json: JSON.stringify(row.evidenceIds),
             embedding: row.embedding,
             embedding_dim: row.embeddingDim,
             source_analysis_hash: row.sourceAnalysisHash,
+            maturity_state: null,
+            maturity_reason: null,
+            maturity_updated_at: null,
             status: 'active',
             updated_at: now,
           })
@@ -121,6 +134,9 @@ export async function replaceSubtopicGaps(
           basis: row.basis,
           method: row.method,
           object: row.object,
+          evidence_scope: row.evidenceScope ?? 'topic',
+          adjacent_topic_id: row.adjacentTopicId ?? null,
+          adjacent_topic_name: row.adjacentTopicName ?? null,
           evidence_ids_json: JSON.stringify(row.evidenceIds),
           embedding: row.embedding,
           embedding_dim: row.embeddingDim,
@@ -136,10 +152,16 @@ export async function replaceSubtopicGaps(
             basis: row.basis,
             method: row.method,
             object: row.object,
+            evidence_scope: row.evidenceScope ?? 'topic',
+            adjacent_topic_id: row.adjacentTopicId ?? null,
+            adjacent_topic_name: row.adjacentTopicName ?? null,
             evidence_ids_json: JSON.stringify(row.evidenceIds),
             embedding: row.embedding,
             embedding_dim: row.embeddingDim,
             source_analysis_hash: row.sourceAnalysisHash,
+            maturity_state: null,
+            maturity_reason: null,
+            maturity_updated_at: null,
             status: 'active',
             updated_at: now,
           })
@@ -196,7 +218,6 @@ export async function listActiveGapsBySet(setVersion: number): Promise<ClusterTo
     .selectAll()
     .where('set_version', '=', setVersion)
     .where('status', '=', 'active')
-    .where('embedding', 'is not', null)
     .orderBy('id', 'asc')
     .execute();
 }
@@ -211,6 +232,20 @@ export async function listActiveGapsByTopic(topicId: number): Promise<ClusterTop
     .execute();
 }
 
+/** 主题级（scope='topic'）当前 active 空白，用于判断阶段 B 空白是否与缓存分析同步 */
+export async function listActiveTopicScopeGaps(
+  topicId: number
+): Promise<ClusterTopicGapsSelection[]> {
+  return getDb()
+    .selectFrom('cluster_topic_gaps')
+    .selectAll()
+    .where('topic_id', '=', topicId)
+    .where('scope', '=', 'topic')
+    .where('status', '=', 'active')
+    .orderBy('id', 'asc')
+    .execute();
+}
+
 export async function getGapsByIds(ids: number[]): Promise<ClusterTopicGapsSelection[]> {
   if (ids.length === 0) return [];
   return getDb()
@@ -218,6 +253,36 @@ export async function getGapsByIds(ids: number[]): Promise<ClusterTopicGapsSelec
     .selectAll()
     .where('id', 'in', ids)
     .execute();
+}
+
+export interface GapMaturityUpdate {
+  gapId: number;
+  state: 'opening' | 'closing' | 'unaddressed';
+  reason: string;
+}
+
+/** 洞察报告落库后回写空白成熟度；只更新 active 行，失败由调用方记录并保留报告 */
+export async function updateGapMaturities(
+  updates: readonly GapMaturityUpdate[],
+  updatedAt: string = new Date().toISOString()
+): Promise<void> {
+  if (updates.length === 0) return;
+  const db = getDb();
+  await db.transaction().execute(async (trx) => {
+    for (const update of updates) {
+      await trx
+        .updateTable('cluster_topic_gaps')
+        .set({
+          maturity_state: update.state,
+          maturity_reason: update.reason,
+          maturity_updated_at: updatedAt,
+          updated_at: updatedAt,
+        })
+        .where('id', '=', update.gapId)
+        .where('status', '=', 'active')
+        .execute();
+    }
+  });
 }
 
 /** 微主题整合：空白改挂到吸收方，旧行保留为 superseded */

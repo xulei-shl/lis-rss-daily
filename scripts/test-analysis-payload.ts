@@ -313,19 +313,62 @@ check('pattern_type 与输入不一致的角度被丢弃', () => {
 
 check('阶段 B 丢弃无法回链的空白，保留合法空白', () => {
   const phaseA = parsePhaseA({ synthesis: {}, angles: [] }, contractInput);
-  const input: ParadigmInput = { ...contractInput, synthesis: phaseA.synthesis };
+  const holeMatrix: MatrixResult = {
+    methods: ['实验研究', '问卷调查'],
+    objects: ['高校图书馆', '公共图书馆'],
+    cells: [
+      { method: '实验研究', object: '高校图书馆', count: 1, articleIds: [1] },
+      { method: '问卷调查', object: '高校图书馆', count: 1, articleIds: [1] },
+      { method: '问卷调查', object: '公共图书馆', count: 1, articleIds: [1] },
+    ],
+    holes: [{ method: '实验研究', object: '公共图书馆', methodCount: 1, objectCount: 1, weight: 1 }],
+  };
+  const input: ParadigmInput = {
+    ...contractInput,
+    synthesis: phaseA.synthesis,
+    matrix: holeMatrix,
+  };
   const result = parsePhaseB(
     {
       paradigm_reviews: [],
       gaps: [
-        { gap: '无菌空白', basis: 'matrix_hole', evidence_article_ids: [999] },
-        { gap: '可检验空白', basis: 'matrix_hole', evidence_article_ids: [1] },
+        {
+          gap: '无菌空白',
+          basis: 'matrix_hole',
+          method: '实验研究',
+          object: '公共图书馆',
+          evidence_article_ids: [999],
+        },
+        {
+          gap: '可检验空白',
+          basis: 'matrix_hole',
+          method: '实验研究',
+          object: '公共图书馆',
+          evidence_article_ids: [1],
+        },
+        {
+          gap: '已覆盖组合应丢弃',
+          basis: 'matrix_hole',
+          method: '实验研究',
+          object: '高校图书馆',
+          evidence_article_ids: [1],
+        },
+        { gap: '缺失方法对象应丢弃', basis: 'matrix_hole', evidence_article_ids: [1] },
+        {
+          gap: '方法越界应丢弃',
+          basis: 'matrix_hole',
+          method: '虚构方法',
+          object: '公共图书馆',
+          evidence_article_ids: [1],
+        },
       ],
     },
     input
   );
   assert.equal(result.gaps.length, 1);
   assert.equal(result.gaps[0].gap, '可检验空白');
+  assert.equal(result.gaps[0].method, '实验研究');
+  assert.equal(result.gaps[0].object, '公共图书馆');
 });
 
 check('阶段 B 校验相关主题关系与跨主题空白的两侧证据', () => {
@@ -506,33 +549,61 @@ check('截断识别：无闭合符或接近 maxTokens 都判定为截断', () =>
 
 /* ── v3.1 子主题独立空白分析与洞察联动 ── */
 
-check('子主题空白解析：白名单过滤、去重、上限 3 条，越界整组抛错', () => {
+check('子主题空白解析：白名单过滤、去重、上限 3 条，全部非法返回空数组', () => {
   const allowed = new Set([101, 102, 103]);
   const parsed = parseSubtopicGaps(
     {
       gaps: [
-        { gap: '跨馆多模态数据缺乏统一评估基准。', evidence_article_ids: [101, 999] },
-        { gap: '跨馆多模态数据缺乏统一评估基准。', evidence_article_ids: [102] },
-        { gap: '缺少纵向对比验证。', evidence_article_ids: [102, 103] },
-        { gap: '未验证老年用户可访问性。', evidence_article_ids: [103] },
-        { gap: '第 4 条应被上限截断。', evidence_article_ids: [101] },
+        {
+          gap: '跨馆多模态数据缺乏统一评估基准。',
+          basis_type: 'limitation',
+          evidence_article_ids: [101, 999],
+        },
+        {
+          gap: '跨馆多模态数据缺乏统一评估基准。',
+          basis_type: 'limitation',
+          evidence_article_ids: [102],
+        },
+        {
+          gap: '缺少纵向对比验证。',
+          basis_type: 'matrix_hole',
+          method: '实验研究',
+          object: '高校图书馆',
+          evidence_article_ids: [102, 103],
+        },
+        {
+          gap: '未验证老年用户可访问性。',
+          basis_type: 'llm_analysis',
+          evidence_article_ids: [103],
+        },
+        {
+          gap: '第 4 条应被上限截断。',
+          basis_type: 'limitation',
+          evidence_article_ids: [101],
+        },
       ],
     },
     allowed
   );
   assert.equal(parsed.length, 3);
-  assert.equal(parsed[0].basis, 'llm_analysis');
+  assert.equal(parsed[0].basisType, 'limitation');
+  assert.equal(parsed[0].method, null);
+  assert.equal(parsed[0].object, null);
   assert.deepEqual(parsed[0].evidenceArticleIds, [101]);
+  assert.equal(parsed[1].basisType, 'matrix_hole');
+  assert.equal(parsed[1].method, '实验研究');
+  assert.equal(parsed[1].object, '高校图书馆');
+  assert.equal(parsed[2].basisType, 'llm_analysis');
 
-  assert.throws(
-    () =>
-      parseSubtopicGaps(
-        { gaps: [{ gap: '越界空白', evidence_article_ids: [999] }] },
-        allowed
-      ),
-    ClusterSchemaError
+  assert.deepEqual(
+    parseSubtopicGaps(
+      { gaps: [{ gap: '越界空白', basis_type: 'limitation', evidence_article_ids: [999] }] },
+      allowed
+    ),
+    []
   );
   assert.deepEqual(parseSubtopicGaps({ gaps: [] }, allowed), []);
+  assert.throws(() => parseSubtopicGaps({}, allowed), ClusterSchemaError);
 });
 
 check('综述组为子主题空白保留全量成员切面与局部矩阵统计', () => {
@@ -608,7 +679,7 @@ check('洞察聚类：先对综述聚元簇再挂载空白，不被大量空白�
     } as ClusterTopicReviewsSelection,
   ];
 
-  // 构造 10 条子主题 LLM 空白 + 2 条宏观空白（其中 1 条旧 limitation 应被去重跳过）
+  // 构造 10 条子主题 LLM 空白 + 2 条宏观空白（统一账本读路径：两者都保留，不再按 scope 过滤）
   const subtopicGaps: ClusterTopicGapsSelection[] = Array.from({ length: 10 }, (_, idx) => ({
     id: 100 + idx,
     topic_id: 1,
@@ -643,6 +714,9 @@ check('洞察聚类：先对综述聚元簇再挂载空白，不被大量空白�
       embedding: blob1,
       embedding_dim: 16,
       source_analysis_hash: 'h',
+      maturity_state: 'closing',
+      maturity_reason: '已被其他子簇综述回应',
+      maturity_updated_at: '2025-01-01T00:00:00.000Z',
       status: 'active',
       created_at: '',
       updated_at: '',
@@ -675,12 +749,15 @@ check('洞察聚类：先对综述聚元簇再挂载空白，不被大量空白�
 
   assert.equal(clusters.length, 1);
   assert.equal(clusters[0].reviews.length, 2);
-  // 已有 subtopic 空白时省略冗余 limitations 节，并跳过宏观旧 limitation
-  assert.equal(clusters[0].reviews[0].sections.limitations, undefined);
-  assert.equal(clusters[0].gaps.length, 11);
-  assert.equal(clusters[0].gaps.some((g) => g.id === 202), false);
+  // 统一读取空白账本：综述 limitations 节保留，宏观 limitation 空白也保留
+  assert.equal(clusters[0].reviews[0].sections.limitations, '旧局限段落');
+  assert.equal(clusters[0].gaps.length, 12);
+  assert.equal(clusters[0].gaps.some((g) => g.id === 202), true);
   assert.equal(clusters[0].gaps[0].sourceReviewId, 11);
   assert.equal(clusters[0].gaps[0].scope, 'subtopic');
+  const maturedGap = clusters[0].gaps.find((g) => g.id === 201);
+  assert.equal(maturedGap?.maturityState, 'closing');
+  assert.equal(maturedGap?.maturityReason, '已被其他子簇综述回应');
 
   // 校验 parseInsightReport 允许超过 8 条空白的 gap_maturity
   const report = parseInsightReport(
@@ -705,7 +782,7 @@ check('洞察聚类：先对综述聚元簇再挂载空白，不被大量空白�
       newRefKeys: [],
     }
   );
-  assert.equal(report.gapMaturity.length, 11);
+  assert.equal(report.gapMaturity.length, 12);
 });
 
 console.log(`\n全部通过：${passed} 项`);

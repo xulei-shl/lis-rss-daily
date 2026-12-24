@@ -226,6 +226,8 @@ export interface SystemPromptsTable {
   template: string;
   variables: string | null;
   is_active: number;
+  /** 最近一次由默认模板写入/升级时的模板哈希；用户自定义后置空（sql/061） */
+  default_hash: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -692,6 +694,8 @@ export interface ClusterTopicReviewsTable {
   supersedes_id: number | null;
   version: Generated<number>;
   generated_at: string | null;
+  /** 子课题空白最近一次成功生成（含空结果）的输入指纹（sql/059） */
+  gaps_input_hash: string | null;
   created_at: Generated<string>;
   updated_at: string;
 }
@@ -709,10 +713,18 @@ export interface ClusterTopicGapsTable {
   basis: string;
   method: string | null;
   object: string | null;
+  /** 证据范围：topic=当前主题内；adjacent=跨主题（sql/060） */
+  evidence_scope: string;
+  adjacent_topic_id: number | null;
+  adjacent_topic_name: string | null;
   evidence_ids_json: string;
   embedding: Buffer | null;
   embedding_dim: number | null;
   source_analysis_hash: string;
+  /** 洞察报告评估的空白成熟度（sql/062） */
+  maturity_state: Generated<string | null>;
+  maturity_reason: Generated<string | null>;
+  maturity_updated_at: Generated<string | null>;
   status: Generated<'active' | 'superseded'>;
   created_at: Generated<string>;
   updated_at: string;

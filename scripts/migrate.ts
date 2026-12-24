@@ -1229,6 +1229,58 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
 	    continue;
 	  }
 
+	  // ============================================================
+	  // 059: 深度综述记录子课题空白缓存指纹
+	  // ============================================================
+	  if (file === '059_add_review_gaps_hash.sql') {
+	    if (hasColumn(db, 'cluster_topic_reviews', 'gaps_input_hash')) {
+	      console.log('      → Skipped (review gaps_input_hash already present)');
+	    } else {
+	      db.exec(fs.readFileSync(fullPath, 'utf-8'));
+	      console.log('      → Added gaps_input_hash to cluster_topic_reviews');
+	    }
+	    continue;
+	  }
+
+	  // ============================================================
+	  // 060: 研究空白账本补充证据范围与跨主题关联字段
+	  // ============================================================
+	  if (file === '060_add_gap_relation_fields.sql') {
+	    if (hasColumn(db, 'cluster_topic_gaps', 'evidence_scope')) {
+	      console.log('      → Skipped (gap relation fields already present)');
+	    } else {
+	      db.exec(fs.readFileSync(fullPath, 'utf-8'));
+	      console.log('      → Added evidence_scope / adjacent topic fields to cluster_topic_gaps');
+	    }
+	    continue;
+	  }
+
+	  // ============================================================
+	  // 061: 系统提示词记录默认模板指纹
+	  // ============================================================
+	  if (file === '061_system_prompt_default_hash.sql') {
+	    if (hasColumn(db, 'system_prompts', 'default_hash')) {
+	      console.log('      → Skipped (system_prompts default_hash already present)');
+	    } else {
+	      db.exec(fs.readFileSync(fullPath, 'utf-8'));
+	      console.log('      → Added default_hash to system_prompts');
+	    }
+	    continue;
+	  }
+
+	  // ============================================================
+	  // 062: 研究空白账本记录成熟度回写
+	  // ============================================================
+	  if (file === '062_add_gap_maturity.sql') {
+	    if (hasColumn(db, 'cluster_topic_gaps', 'maturity_state')) {
+	      console.log('      → Skipped (gap maturity columns already present)');
+	    } else {
+	      db.exec(fs.readFileSync(fullPath, 'utf-8'));
+	      console.log('      → Added maturity columns to cluster_topic_gaps');
+	    }
+	    continue;
+	  }
+
 	  // 其他迁移脚本已包含在 001_init.sql 中
 	  console.log('      → Skipped (included in 001_init.sql)');
     }
@@ -1251,6 +1303,27 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
     process.exit(1);
   } finally {
     db.close();
+  }
+
+  await syncDefaultPromptsAfterMigration();
+}
+
+/**
+ * 表结构迁移完成后同步默认提示词模板：
+ * 默认 md 模板变更时只升级未修改的默认行，保留用户自定义模板。
+ */
+async function syncDefaultPromptsAfterMigration(): Promise<void> {
+  try {
+    const { upgradeAllDefaultSystemPrompts } = await import('../src/api/system-prompts.js');
+    const { closeDb } = await import('../src/db.js');
+    const result = await upgradeAllDefaultSystemPrompts();
+    await closeDb();
+    console.log(
+      `\n📝 默认提示词模板已同步：用户 ${result.users}，新增 ${result.created}，升级 ${result.upgraded}，回填指纹 ${result.backfilled}，跳过 ${result.skipped}\n`
+    );
+  } catch (error) {
+    console.error('\n⚠️ 默认提示词模板同步失败（表结构迁移已完成）:', error);
+    process.exitCode = 1;
   }
 }
 

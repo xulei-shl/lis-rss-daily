@@ -9,6 +9,7 @@
 
 import { createHash } from 'node:crypto';
 import { logger } from '../../logger.js';
+import { resolvePromptFingerprint } from '../../api/system-prompts.js';
 import type {
   ClusterInsightReportsSelection,
   ClusterTopicGapsSelection,
@@ -18,7 +19,7 @@ import type {
 import { CLUSTER_LIMITS } from '../config.js';
 import { vectorToBlob } from '../domain/vector.js';
 import { synthesizeInsightReport, type InsightReport } from '../llm/insight.js';
-import { listActiveGapsBySet } from '../repo/gaps.js';
+import { listActiveGapsBySet, updateGapMaturities } from '../repo/gaps.js';
 import {
   getInsightReportByKey,
   insertInsightReport,
@@ -128,6 +129,7 @@ export async function runInsightReports(
   let failed = 0;
   const errors: InsightRunResult['errors'] = [];
   const touchedTopicIds = new Set<number>();
+  const promptFingerprintByUser = new Map<number, string>();
   let attempted = 0;
 
   for (const { topic, cluster, match } of candidates) {
@@ -136,7 +138,12 @@ export async function runInsightReports(
       continue;
     }
 
-    const inputHash = computeReportHash(cluster, reviews, gaps);
+    let insightPromptFingerprint = promptFingerprintByUser.get(topic.user_id);
+    if (insightPromptFingerprint === undefined) {
+      insightPromptFingerprint = await resolvePromptFingerprint(topic.user_id, 'cluster_insight');
+      promptFingerprintByUser.set(topic.user_id, insightPromptFingerprint);
+    }
+    const inputHash = computeReportHash(cluster, reviews, gaps, insightPromptFingerprint);
     if (match && !options.force && match.input_hash === inputHash && match.status === 'ok') {
       skipped += 1;
       continue;
@@ -190,6 +197,27 @@ export async function runInsightReports(
         } else {
           await insertInsightReport({ ...row, reportKey: cluster.key });
           created += 1;
+        }
+      }
+      if (report.gapMaturity.length > 0) {
+        try {
+          await updateGapMaturities(
+            report.gapMaturity.map((item) => ({
+              gapId: item.gapId,
+              state: item.state,
+              reason: item.reason,
+            }))
+          );
+        } catch (error) {
+          log.warn(
+            {
+              setVersion,
+              topicId: topic.id,
+              cluster: cluster.key,
+              error: error instanceof Error ? error.message : String(error),
+            },
+            '洞察空白成熟度回写失败，报告已保留'
+          );
         }
       }
       touchedTopicIds.add(topic.id);
@@ -263,10 +291,11 @@ function matchExisting(
   return best;
 }
 
-function computeReportHash(
-  cluster: InsightCluster,
+export function computeReportHash(
+  cluster: Pick<InsightCluster, 'topicId' | 'refs'>,
   reviews: ClusterTopicReviewsSelection[],
-  gaps: ClusterTopicGapsSelection[]
+  gaps: ClusterTopicGapsSelection[],
+  promptFingerprint: string
 ): string {
   const reviewHash = new Map(reviews.map((review) => [review.id, review.input_hash]));
   const gapHash = new Map(
@@ -284,7 +313,7 @@ function computeReportHash(
     .sort();
 
   return createHash('sha256')
-    .update(`insight:v3|topic:${cluster.topicId}|${parts.join('|')}`)
+    .update(`insight:v4|topic:${cluster.topicId}|prompt:${promptFingerprint}|${parts.join('|')}`)
     .digest('hex');
 }
 

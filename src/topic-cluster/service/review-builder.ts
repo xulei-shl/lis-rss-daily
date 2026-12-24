@@ -17,7 +17,7 @@ import { dotNormalized } from '../domain/vector.js';
 import type { SubtopicMemberFacetInput } from '../llm/subtopic-gaps.js';
 import type { ArticleBrief } from '../source.js';
 import type { EvidencePack } from './analysis-payload.js';
-import { buildMatrix, renderMatrixSummary } from './matrix.js';
+import { buildMatrix, renderMatrixSummary, type MatrixResult } from './matrix.js';
 import type { TopicMemberView } from './member-view.js';
 
 export interface ReviewGroup {
@@ -40,10 +40,51 @@ export interface ReviewGroup {
 
 const MAX_SUMMARY_CHARS = 800;
 
+export interface SubtopicPartition {
+  /** 综述稳定身份（带 rv- 前缀） */
+  key: string;
+  /** 子课题原始 key（回退整主题综述时可能自带 rv-） */
+  subtopicKey: string;
+  /** 子课题成员（保持二次聚类输出顺序，facetSignature 依赖该顺序） */
+  members: TopicMemberView[];
+  /** 升序成员 id，用于匹配与哈希 */
+  memberIds: number[];
+  centroid: Float32Array;
+}
+
+export interface ReviewMatchCandidate {
+  id: number;
+  review_key: string;
+  member_ids_json: string | null;
+}
+
+export interface SubtopicGapTarget {
+  /** 与深度综述 review_key 对齐后的子课题归属 key（无 rv- 前缀） */
+  key: string;
+  memberIds: number[];
+  centroid: Float32Array;
+}
+
+export interface BuildReviewGroupsOptions {
+  /** 主题级全局矩阵；注入子课题统计供小样本局部对比 */
+  topicMatrix?: MatrixResult | null;
+}
+
 export function buildReviewGroups(
   members: TopicMemberView[],
-  briefs: Map<number, ArticleBrief>
+  briefs: Map<number, ArticleBrief>,
+  options: BuildReviewGroupsOptions = {}
 ): ReviewGroup[] {
+  return partitionReviewGroups(members).map((partition) =>
+    buildGroup(partition, briefs, options)
+  );
+}
+
+/**
+ * 规则层子课题划分（零 token）：深度综述与主题级空白归属共用同一份划分，
+ * 避免两处各自调用 groupSubtopics 导致 subtopic_key 漂移。
+ */
+export function partitionReviewGroups(members: TopicMemberView[]): SubtopicPartition[] {
   if (members.length < CLUSTER_LIMITS.reviewMinMembers) return [];
 
   // 1:1 严格对齐主题内二级聚类划分出的子课题分面
@@ -54,7 +95,7 @@ export function buildReviewGroups(
   );
 
   const memberMap = new Map(members.map((member) => [member.articleId, member]));
-  const groups: ReviewGroup[] = [];
+  const partitions: SubtopicPartition[] = [];
 
   for (const subtopic of subtopics) {
     const groupMembers = subtopic.members
@@ -63,26 +104,67 @@ export function buildReviewGroups(
 
     if (groupMembers.length < CLUSTER_LIMITS.reviewMinMembers) continue;
 
-    groups.push(
-      buildGroup(
-        groupMembers,
-        subtopic.centroid,
-        briefs,
-        subtopic.subtopicKey
-      )
-    );
+    partitions.push(buildPartition(groupMembers, subtopic.centroid, subtopic.subtopicKey));
   }
 
   // 低于阈值导致一簇都聚不出时，退化为「整主题一篇综述」，
   // 而不是让中等规模主题完全没有深度综述。
-  if (groups.length === 0) {
+  if (partitions.length === 0) {
     const centroid = centroidOf(members.map((member) => member.vector));
-    groups.push(buildGroup(members, centroid, briefs));
+    partitions.push(buildPartition(members, centroid));
   }
 
-  return groups
+  return partitions
     .sort((a, b) => b.memberIds.length - a.memberIds.length || a.key.localeCompare(b.key))
     .slice(0, CLUSTER_LIMITS.reviewMaxGroups);
+}
+
+/**
+ * 把本轮规则划分映射到已有综述行的稳定 review_key。
+ *
+ * 与 review-runner 使用同一套匹配函数与顺序，因此分析阶段写入的 subtopic_key
+ * 与稍后综述阶段使用的 effectiveSubtopicKey 保持一致。
+ */
+export function resolveSubtopicTargets(
+  partitions: readonly SubtopicPartition[],
+  existingReviews: readonly ReviewMatchCandidate[]
+): SubtopicGapTarget[] {
+  const used = new Set<number>();
+  return partitions.map((partition) => {
+    const match = matchExistingReview(partition.memberIds, existingReviews, used);
+    if (match) used.add(match.id);
+    return {
+      key: match ? match.review_key.replace(/^rv-/, '') : partition.subtopicKey,
+      memberIds: partition.memberIds,
+      centroid: partition.centroid,
+    };
+  });
+}
+
+export function matchExistingReview<T extends { id: number; member_ids_json: string | null }>(
+  memberIds: readonly number[],
+  existing: readonly T[],
+  used: ReadonlySet<number>
+): T | null {
+  let best: T | null = null;
+  let bestScore = 0;
+
+  for (const review of existing) {
+    if (used.has(review.id)) continue;
+    const existingIds = parseMemberIdArray(review.member_ids_json);
+    const score = jaccard(memberIds, existingIds);
+    if (score > bestScore) {
+      bestScore = score;
+      best = review;
+    }
+  }
+
+  if (!best || bestScore < 0.5) return null;
+
+  // 只增成员时允许更低阈值续写；整体替换/分裂时要求更严格的 0.6。
+  const existingIds = parseMemberIdArray(best.member_ids_json);
+  if (isSubset(existingIds, memberIds) && bestScore >= 0.5) return best;
+  return bestScore >= 0.6 ? best : null;
 }
 
 function toChainItem(member: TopicMemberView): ChainItem {
@@ -96,12 +178,54 @@ function toChainItem(member: TopicMemberView): ChainItem {
   };
 }
 
-function buildGroup(
+function buildPartition(
   members: TopicMemberView[],
   centroid: Float32Array,
-  briefs: Map<number, ArticleBrief>,
   subtopicKey?: string
+): SubtopicPartition {
+  const scored = [...members].sort(
+    (a, b) =>
+      dotNormalized(b.vector, centroid) - dotNormalized(a.vector, centroid) ||
+      a.articleId - b.articleId
+  );
+  const core = scored.slice(
+    0,
+    Math.min(CLUSTER_LIMITS.reviewEvidenceCap - 2, scored.length)
+  );
+  const anchor = core
+    .slice(0, 3)
+    .map((member) => member.articleId)
+    .sort((a, b) => a - b);
+  const key = subtopicKey
+    ? (subtopicKey.startsWith('rv-') ? subtopicKey : `rv-${subtopicKey}`)
+    : `rv-${shortHash(anchor.join(','), 10)}`;
+  return {
+    key,
+    subtopicKey: subtopicKey ?? key,
+    members,
+    memberIds: members.map((member) => member.articleId).sort((a, b) => a - b),
+    centroid,
+  };
+}
+
+function parseMemberIdArray(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((item) => Number(item)).filter((id) => Number.isFinite(id))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildGroup(
+  partition: SubtopicPartition,
+  briefs: Map<number, ArticleBrief>,
+  options: BuildReviewGroupsOptions = {}
 ): ReviewGroup {
+  const { members, centroid, key, subtopicKey } = partition;
   const scored = [...members].sort(
     (a, b) =>
       dotNormalized(b.vector, centroid) - dotNormalized(a.vector, centroid) ||
@@ -122,17 +246,8 @@ function buildGroup(
     .slice(0, CLUSTER_LIMITS.reviewEvidenceCap);
 
   const evidence = selected.map((member) => toEvidencePack(member, briefs.get(member.articleId)));
-  const anchor = core
-    .slice(0, 3)
-    .map((member) => member.articleId)
-    .sort((a, b) => a - b);
-
-  const key = subtopicKey
-    ? (subtopicKey.startsWith('rv-') ? subtopicKey : `rv-${subtopicKey}`)
-    : `rv-${shortHash(anchor.join(','), 10)}`;
-
   const statsText = renderGroupStats(members);
-  const gapStatsText = renderSubtopicGapStats(members, statsText);
+  const gapStatsText = renderSubtopicGapStats(members, statsText, options.topicMatrix);
   const gapMembers = buildGapMembers(
     scored,
     briefs,
@@ -141,8 +256,8 @@ function buildGroup(
 
   return {
     key,
-    subtopicKey: subtopicKey ?? key,
-    memberIds: members.map((member) => member.articleId).sort((a, b) => a - b),
+    subtopicKey,
+    memberIds: partition.memberIds,
     representativeIds: selected.map((member) => member.articleId),
     centroid,
     evidence,
@@ -159,7 +274,11 @@ function buildGroup(
   };
 }
 
-function renderSubtopicGapStats(members: TopicMemberView[], baseStats: string): string {
+function renderSubtopicGapStats(
+  members: TopicMemberView[],
+  baseStats: string,
+  topicMatrix?: MatrixResult | null
+): string {
   const matrix = buildMatrix(
     members.map((member) => ({
       articleId: member.articleId,
@@ -175,11 +294,42 @@ function renderSubtopicGapStats(members: TopicMemberView[], baseStats: string): 
 
   const methods = formatTopKeyCounts(members.flatMap((member) => member.methodKeys), 8);
   const objects = formatTopKeyCounts(members.flatMap((member) => member.objectKeys), 8);
-  return [
+  const lines = [
     baseStats,
     `【方法频次（局部样本较少，未构成 ≥2 篇交叉矩阵）】${methods}`,
     `【对象频次】${objects}`,
-  ].join('\n');
+  ];
+
+  // 局部样本不足时，注入全主题矩阵中与本子课题方法/对象相关的切片。
+  const sliceLines = renderTopicMatrixSlice(members, topicMatrix);
+  if (sliceLines.length > 0) lines.push(...sliceLines);
+  return lines.join('\n');
+}
+
+function renderTopicMatrixSlice(
+  members: TopicMemberView[],
+  topicMatrix?: MatrixResult | null
+): string[] {
+  if (!topicMatrix) return [];
+  const localMethods = new Set(members.flatMap((member) => member.methodKeys));
+  const localObjects = new Set(members.flatMap((member) => member.objectKeys));
+  const relevant = (method: string, object: string) =>
+    localMethods.has(method) || localObjects.has(object);
+
+  const cells = topicMatrix.cells.filter((cell) => relevant(cell.method, cell.object)).slice(0, 6);
+  const holes = topicMatrix.holes.filter((hole) => relevant(hole.method, hole.object)).slice(0, 6);
+  if (cells.length === 0 && holes.length === 0) return [];
+
+  const lines = ['【全主题矩阵切片（局部样本较少，供判断本子课题方法/对象在全主题的覆盖）】'];
+  for (const cell of cells) {
+    lines.push(`- 已有：${cell.method} × ${cell.object} → ${cell.count} 篇`);
+  }
+  for (const hole of holes) {
+    lines.push(
+      `- 全主题空缺：${hole.method} × ${hole.object}（方法 ${hole.methodCount} 篇，对象 ${hole.objectCount} 篇）`
+    );
+  }
+  return lines;
 }
 
 function formatTopKeyCounts(keys: string[], limit: number): string {
@@ -196,7 +346,7 @@ function formatTopKeyCounts(keys: string[], limit: number): string {
     .join('、');
 }
 
-function buildGapMembers(
+export function buildGapMembers(
   scoredMembers: TopicMemberView[],
   briefs: Map<number, ArticleBrief>,
   charBudget: number
@@ -226,7 +376,8 @@ function buildGapMembers(
   let currentChars = 4;
   for (const item of prioritized) {
     const size = JSON.stringify(item).length + 4;
-    if (kept.length >= 6 && currentChars + size > charBudget) break;
+    // 严格尊重字符预算：不再强制塞满 6 条导致超预算（预算极小时允许返回 0 条）。
+    if (currentChars + size > charBudget) break;
     kept.push(item);
     currentChars += size;
   }

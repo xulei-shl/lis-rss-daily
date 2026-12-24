@@ -12,7 +12,7 @@
 
 import { logger } from '../../logger.js';
 import { runTopicAnalysis } from '../service/analysis-runner.js';
-import { clearTopicDirty, listDirtyTopics } from '../repo/topics.js';
+import { clearTopicDirty, listDirtyTopics, markStaleTopicsDirty } from '../repo/topics.js';
 
 const log = logger.child({ module: 'topic-cluster/analyze' });
 
@@ -39,6 +39,8 @@ export async function runPendingAnalyses(
   options: RunAnalysesOptions = {}
 ): Promise<AnalysisStepResult> {
   const limit = options.limit ?? 20;
+  // 自然月推进可能产生新的时效缺口（staleness）：先把停滞主题置脏再取队列。
+  await markStaleTopicsDirty(setVersion);
   const topics = (await listDirtyTopics(setVersion)).slice(0, limit);
 
   const result: AnalysisStepResult = {

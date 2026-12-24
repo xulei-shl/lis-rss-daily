@@ -214,15 +214,45 @@ function sufficiencyNote(totalArticles: number, monthCount: number, minSamples: 
 }
 
 /**
+ * 周期指标指纹：把月度序列、当前月份与时效缺口状态纳入分析输入哈希。
+ *
+ * staleness 取决于「最后纳入月份 vs 当前月份」，时间推进本身就会改变结论；
+ * 如果只哈希成员列表，指标变化或时间推进时旧分析会错误命中缓存。
+ */
+export function buildMetricsFingerprint(rows: MetricRow[], now: Date = new Date()): string {
+  const nowPeriod = toPeriod(now.toISOString());
+  const lastPeriod = rows.length > 0 ? rows[rows.length - 1].period : null;
+  const stalenessMonths = lastPeriod && nowPeriod ? monthsBetween(lastPeriod, nowPeriod) : null;
+  return JSON.stringify({
+    rows: rows.map((row) => ({
+      period: row.period,
+      addedLinkedCount: row.addedLinkedCount,
+      addedPrimaryCount: row.addedPrimaryCount,
+      cumulativeLinkedCount: row.cumulativeLinkedCount,
+      cumulativePrimaryCount: row.cumulativePrimaryCount,
+      activeAngleCount: row.activeAngleCount,
+      avgSimilarity: row.avgSimilarity,
+      centroidDrift: row.centroidDrift,
+      methodEntropy: row.methodEntropy,
+      objectEntropy: row.objectEntropy,
+    })),
+    nowPeriod,
+    lastPeriod,
+    stalenessMonths,
+    stalePeriods: CLUSTER_LIMITS.stalePeriods,
+  });
+}
+
+/**
  * 时效缺口（staleness）：最近一次纳入文献距今已超过 stalePeriods 个月。
  *
  * 这是「研究退潮」类空白的**结构化依据**——没有这条信号，
  * 模型只能凭印象说“该方向研究不足”，而那是无法证伪的。
  */
-function renderStaleness(recent: MetricRow[]): string | null {
+export function renderStaleness(recent: MetricRow[], now: Date = new Date()): string | null {
   if (recent.length === 0) return null;
   const lastPeriod = recent[recent.length - 1].period;
-  const nowPeriod = toPeriod(new Date().toISOString());
+  const nowPeriod = toPeriod(now.toISOString());
   if (!nowPeriod) return null;
 
   const gap = monthsBetween(lastPeriod, nowPeriod);
