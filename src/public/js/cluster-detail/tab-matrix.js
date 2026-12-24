@@ -97,8 +97,9 @@ export function renderMatrix(detail) {
 }
 
 export function renderGaps(detail, articleIndex) {
-  // 统一读取空白账本（detail.gaps，包含主题级与子课题级全部 active 空白）
-  const gaps = Array.isArray(detail.gaps) ? detail.gaps : [];
+  // Tab 3 只展示跨主题空白；子课题级空白在 Tab 1 综述卡片下展示，避免重复
+  const allGaps = Array.isArray(detail.gaps) ? detail.gaps : [];
+  const gaps = allGaps.filter((gap) => gap.basis === 'cross_topic_gap');
   if (gaps.length === 0) return '';
 
   const items = gaps
@@ -218,7 +219,7 @@ export function renderGaps(detail, articleIndex) {
       '<div class="cluster-section-header">' +
         '<h2 class="cluster-section-title">' +
           '<svg class="section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
-          '<span>研究空白 (' + gaps.length + ')</span>' +
+          '<span>跨主题空白 (' + gaps.length + ')</span>' +
         '</h2>' +
       '</div>' +
       '<div class="cluster-gaps-container">' + items + '</div>' +

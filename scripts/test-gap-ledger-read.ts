@@ -300,27 +300,26 @@ async function main(): Promise<void> {
       assert.equal(reviewGaps.some((gap) => gap.gap === 'analysis_json 旧空白'), false);
     });
 
-    await checkAsync('Tab 3 renderGaps 读取 detail.gaps，不再读取 detail.analysis.gaps', async () => {
+    await checkAsync('Tab 3 renderGaps 只展示跨主题空白，不重复子课题级与其他主题级空白', async () => {
       const html = renderGaps(detail!, {});
       assert.ok(html.includes('跨主题迁移空白'));
-      assert.ok(html.includes('子课题局部空白'));
-      assert.ok(html.includes('时效停滞空白'));
+      assert.ok(html.includes('跨主题空白 (1)'));
       assert.ok(html.includes('关联主题'));
       assert.ok(html.includes('邻近主题'));
       assert.ok(html.includes('主题级'));
-      assert.ok(html.includes('子课题级'));
-      assert.ok(html.includes('问卷调查'));
-      assert.ok(html.includes('公共图书馆'));
-      assert.ok(html.includes('正在被填补'));
+      assert.ok(!html.includes('子课题局部空白'));
+      assert.ok(!html.includes('时效停滞空白'));
+      assert.ok(!html.includes('子课题级'));
       assert.ok(!html.includes('analysis_json 旧空白'));
 
       const synthetic = {
-        gaps: [{ gap: '账本空白 X', basis: 'staleness', evidenceArticleIds: [] }],
+        gaps: [
+          { gap: '账本空白 X', basis: 'staleness', evidenceArticleIds: [] },
+          { gap: '子课题空白 Z', basis: 'llm_analysis', evidenceArticleIds: [] },
+        ],
         analysis: { gaps: [{ gap: 'JSON 旧空白 Y', basis: 'limitation', evidenceArticleIds: [] }] },
       };
-      const syntheticHtml = renderGaps(synthetic, {});
-      assert.ok(syntheticHtml.includes('账本空白 X'));
-      assert.ok(!syntheticHtml.includes('JSON 旧空白 Y'));
+      assert.equal(renderGaps(synthetic, {}), '');
     });
 
     await checkAsync('Tab 1 renderReviews 读取 review.gaps，不再回退 detail.analysis.gaps', async () => {
