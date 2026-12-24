@@ -9,10 +9,15 @@
  *     阶段 A 成功即落库为 partial，避免阶段 B 失败导致整轮白干。
  */
 
-import { CLUSTER_CONFIG, CLUSTER_TASKS } from '../config.js';
+import { CLUSTER_CONFIG, CLUSTER_LIMITS, CLUSTER_TASKS } from '../config.js';
 import type { Trend } from '../domain/metrics.js';
 import type { EvidencePack } from '../service/analysis-payload.js';
-import type { CrossTopicGap } from '../service/gap-builder.js';
+import type { RelatedTopicCandidate } from '../service/related-topics.js';
+import {
+  RELATED_RELATION_LABELS,
+  RELATED_RELATION_TYPES,
+  type RelatedRelationType,
+} from '../domain/relation.js';
 import type { ParadigmDomain } from '../service/paradigm.js';
 import { runClusterJsonTask } from './client.js';
 import { oneOf, optionalText, textArray } from './schema.js';
@@ -22,7 +27,7 @@ import { oneOf, optionalText, textArray } from './schema.js';
  *
  * 每一种都**必须**在提示词输入里有对应的结构化信号，否则模型只能编：
  *   - matrix_hole      方法×对象覆盖矩阵的空格（已喂入）
- *   - cross_topic_gap  邻近主题间从未动用的组合（I3 接入后喂入）
+ *   - cross_topic_gap  语义相关主题间的互补/张力（LLM 基于相关主题证据生成）
  *   - staleness        周期指标中的时效缺口（已喂入）
  *   - limitation       文献自陈局限字段（已喂入）
  */
@@ -70,9 +75,20 @@ export interface AnalysisGap {
   basis: GapBasis;
   evidenceArticleIds: number[];
   evidenceScope: 'topic' | 'adjacent';
-  /** cross_topic_gap 专用：必须与规则候选一致 */
+  /** 兼容旧数据的规则组合字段；新跨主题空白改用 adjacent_topic_id */
   method?: string;
   object?: string;
+  /** cross_topic_gap 专用：必须来自输入语义候选 */
+  adjacentTopicId?: number;
+  adjacentTopicName?: string;
+}
+
+export interface RelatedTopicAssessment {
+  topicId: number;
+  relationType: RelatedRelationType;
+  relationLabel: string;
+  reason: string;
+  evidenceArticleIds: number[];
 }
 
 export interface ParadigmReview {
@@ -116,6 +132,8 @@ export interface AnalysisResult {
   paradigmReviews: ParadigmReview[];
   frontierInsights: FrontierInsights | null;
   bibliometrics: Bibliometrics | null;
+  /** 阶段 B 复核后的语义关联主题（按专家相关性排序） */
+  relatedTopics: RelatedTopicAssessment[];
   /** pending: 阶段 A 已落库，阶段 B 尚未成功 */
   phaseBStatus: 'pending' | 'ok' | 'failed';
 }
@@ -132,6 +150,7 @@ export interface PhaseBResult {
   frontierInsights: FrontierInsights | null;
   bibliometrics: Bibliometrics | null;
   gaps: AnalysisGap[];
+  relatedTopics: RelatedTopicAssessment[];
 }
 
 export interface AnalysisInputBase {
@@ -152,8 +171,8 @@ export type SynthesisInput = AnalysisInputBase;
 
 export interface ParadigmInput extends AnalysisInputBase {
   synthesis: AnalysisSynthesis;
-  /** 规则层给出的跨主题空白候选；LLM 不得新增 */
-  crossTopicGaps?: readonly CrossTopicGap[];
+  /** 语义检索得到的相关主题候选（含证据白名单）；LLM 只能在此范围内复核与生成跨主题空白 */
+  relatedTopics?: readonly RelatedTopicCandidate[];
   /** 规则层给出的范式域；LLM 只能写这些域 */
   paradigmDomains?: readonly ParadigmDomain[];
 }
@@ -275,6 +294,7 @@ export function parsePhaseB(raw: Record<string, unknown>, input: ParadigmInput):
     frontierInsights: parseFrontier(raw.frontier_insights, input),
     bibliometrics: parseBibliometrics(raw.bibliometrics),
     gaps: parseGaps(raw.gaps, input),
+    relatedTopics: parseRelatedTopics(raw.related_topics, input),
   };
 }
 
@@ -342,6 +362,51 @@ function parseBibliometrics(value: unknown): Bibliometrics | null {
   };
 }
 
+function parseRelatedTopics(
+  value: unknown,
+  input: ParadigmInput
+): RelatedTopicAssessment[] {
+  if (!Array.isArray(value)) return [];
+  const candidates = new Map((input.relatedTopics ?? []).map((item) => [item.topicId, item]));
+  if (candidates.size === 0) return [];
+
+  const seen = new Set<number>();
+  const out: RelatedTopicAssessment[] = [];
+
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const topicId = toId(record.topic_id);
+    if (topicId === null || seen.has(topicId)) continue;
+    const candidate = candidates.get(topicId);
+    if (!candidate) continue;
+
+    const relationType = parseRelationType(record.relation_type);
+    if (!relationType) continue;
+    const reason = optionalText(record.reason);
+    if (!reason || reason.length < 8) continue;
+
+    const targetAllowed = new Set(candidate.evidenceArticleIds);
+    const allowed = new Set<number>([...input.allowedArticleIds, ...targetAllowed]);
+    const ids = filterIds(record.evidence_article_ids, allowed).slice(0, 8);
+    // 关联解释必须同时落在当前主题与邻题的真实证据上，避免只凭主题名泛泛而谈。
+    if (!ids.some((id) => input.allowedArticleIds.has(id))) continue;
+    if (!ids.some((id) => targetAllowed.has(id))) continue;
+
+    seen.add(topicId);
+    out.push({
+      topicId,
+      relationType,
+      relationLabel: RELATED_RELATION_LABELS[relationType],
+      reason: truncate(reason, 160),
+      evidenceArticleIds: ids,
+    });
+    if (out.length >= CLUSTER_LIMITS.relatedTopicDisplayLimit) break;
+  }
+
+  return out;
+}
+
 function parseGaps(value: unknown, input: ParadigmInput): AnalysisGap[] {
   if (!Array.isArray(value)) return [];
   const out: AnalysisGap[] = [];
@@ -352,33 +417,48 @@ function parseGaps(value: unknown, input: ParadigmInput): AnalysisGap[] {
     const gap = optionalText(record.gap);
     if (!gap) continue;
 
-    const ids = filterIds(record.evidence_article_ids, input.allowedArticleIds);
-    // 空白必须可回链；无有效引用的空白直接丢弃，避免退化成「AI 空话」
-    if (ids.length === 0) continue;
-
     const basis = oneOf(record.basis, GAP_BASES, 'limitation');
-    const evidenceScope = record.evidence_scope === 'adjacent' ? 'adjacent' : 'topic';
     const method = optionalText(record.method) ?? undefined;
     const object = optionalText(record.object) ?? undefined;
 
-    // 跨主题空白只能引用规则层候选，且必须标 adjacent；否则 LLM 会自由发挥。
     if (basis === 'cross_topic_gap') {
-      if (evidenceScope !== 'adjacent' || !method || !object) continue;
-      const candidate = input.crossTopicGaps?.find(
-        (item) => item.method === method && item.object === object
-      );
-      if (!candidate) continue;
-      const allowedEvidence = new Set(candidate.evidenceArticleIds);
-      if (!ids.every((id) => allowedEvidence.has(id))) continue;
+      const adjacentId = toId(record.adjacent_topic_id);
+      const candidate =
+        adjacentId !== null
+          ? input.relatedTopics?.find((item) => item.topicId === adjacentId)
+          : undefined;
+      // 跨主题空白必须指向输入里的语义相关主题，并标 adjacent；否则 LLM 会自由发挥。
+      if (record.evidence_scope !== 'adjacent' || !candidate) continue;
+
+      const targetAllowed = new Set(candidate.evidenceArticleIds);
+      const allowed = new Set<number>([...input.allowedArticleIds, ...targetAllowed]);
+      const ids = filterIds(record.evidence_article_ids, allowed).slice(0, 8);
+      // 跨主题空白需要两侧证据：当前主题 1 篇 + 邻题代表 1 篇。
+      if (!ids.some((id) => input.allowedArticleIds.has(id))) continue;
+      if (!ids.some((id) => targetAllowed.has(id))) continue;
+
+      out.push({
+        gap: truncate(gap, 160),
+        basis,
+        evidenceArticleIds: ids,
+        evidenceScope: 'adjacent',
+        ...(method && object ? { method, object } : {}),
+        adjacentTopicId: candidate.topicId,
+        adjacentTopicName: candidate.name,
+      });
+    } else {
+      const ids = filterIds(record.evidence_article_ids, input.allowedArticleIds);
+      // 空白必须可回链；无有效引用的空白直接丢弃，避免退化成「AI 空话」
+      if (ids.length === 0) continue;
+      out.push({
+        gap: truncate(gap, 160),
+        basis,
+        evidenceArticleIds: ids,
+        evidenceScope: 'topic',
+        ...(method && object ? { method, object } : {}),
+      });
     }
 
-    out.push({
-      gap: truncate(gap, 160),
-      basis,
-      evidenceArticleIds: ids,
-      evidenceScope,
-      ...(method && object ? { method, object } : {}),
-    });
     if (out.length >= MAX_GAPS) break;
   }
   return out;
@@ -494,6 +574,7 @@ export function mergeAnalysisResult(
     paradigmReviews: phaseB?.paradigmReviews ?? [],
     frontierInsights: phaseB?.frontierInsights ?? null,
     bibliometrics: phaseB?.bibliometrics ?? null,
+    relatedTopics: phaseB?.relatedTopics ?? [],
     phaseBStatus,
   };
 }
@@ -558,6 +639,18 @@ function filterIds(value: unknown, allowed: ReadonlySet<number>): number[] {
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function parseRelationType(value: unknown): RelatedRelationType | null {
+  if (typeof value !== 'string') return null;
+  return (RELATED_RELATION_TYPES as readonly string[]).includes(value)
+    ? (value as RelatedRelationType)
+    : null;
+}
+
+function toId(value: unknown): number | null {
+  const valueNumber = typeof value === 'number' ? value : Number(value);
+  return Number.isInteger(valueNumber) && valueNumber > 0 ? valueNumber : null;
 }
 
 function toCount(value: unknown): number {

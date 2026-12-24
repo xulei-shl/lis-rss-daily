@@ -335,8 +335,8 @@ export const PROMPT_VARIABLES: Record<string, Record<string, VariableDescription
       required: true,
     },
     THREADS_JSON: {
-      description: '角度骨架 + 代表文献证据包',
-      source: '规则计算（分群/串链）+ 切面/全文总结',
+      description: '角度骨架 + 代表文献证据包 + 语义相关主题候选',
+      source: '规则计算（分群/串链）+ 切面/全文总结 + 主题向量检索',
       required: true,
     },
     MATRIX_SUMMARY: {

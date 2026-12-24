@@ -124,6 +124,12 @@ export const CLUSTER_LIMITS = Object.freeze({
   trendDownRatio: 0.7,
   /** 邻近空白判定：两个主题质心相似度阈值 */
   adjacentTopicThreshold: 0.72,
+  /** 跨主题关联：语义候选上限（页面展示与 LLM 复核共用候选池） */
+  relatedTopicCandidateLimit: 8,
+  /** 跨主题关联：页面最多展示的关联主题数 */
+  relatedTopicDisplayLimit: 5,
+  /** 跨主题关联：每个候选主题提供给 LLM 的代表证据篇数 */
+  relatedTopicEvidenceLimit: 3,
   /** 时效缺口判定：连续无新增的月数 */
   stalePeriods: 3,
 

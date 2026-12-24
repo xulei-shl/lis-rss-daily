@@ -27,6 +27,11 @@ import type { MatrixResult } from '../src/topic-cluster/service/matrix.js';
 import { addMonths } from '../src/topic-cluster/domain/metrics.js';
 import { fillMissingMonths, type PeriodPoint } from '../src/topic-cluster/service/metrics-builder.js';
 import { pickBestTopic } from '../src/topic-cluster/repo/remap.js';
+import {
+  buildTopicRelationProfileSet,
+  rankRelatedTopics,
+  semanticRelationReason,
+} from '../src/topic-cluster/domain/relation.js';
 import { splitKeys } from '../src/topic-cluster/domain/facet.js';
 import { ClusterSchemaError, isPlaceholder, requireText } from '../src/topic-cluster/llm/schema.js';
 import {
@@ -762,6 +767,60 @@ check('选质心最相似的新主题，低于 0.72 不重定向', () => {
     pickBestTopic(oldVector, [{ topicId: 20, vector: unitVector(90) }]),
     null
   );
+});
+
+
+/* ── ⑨ 跨主题语义关联 ── */
+
+console.log('\n⑨ 跨主题语义关联');
+
+check('全局中心化后按聚焦方向而非共享背景排序', () => {
+  const raw = (values: number[]) => Float32Array.from(values);
+  const set = buildTopicRelationProfileSet([
+    { id: 1, keywords: [], centroid: raw([10, 1, 0, 0]) },
+    { id: 2, keywords: [], centroid: raw([10, 0.9, 0.1, 0]) },
+    { id: 3, keywords: [], centroid: raw([10, 0, 1, 0]) },
+    { id: 4, keywords: [], centroid: raw([10, 0, 0, 1]) },
+  ]);
+  const ranked = rankRelatedTopics(set, 1, 3);
+  assert.equal(ranked[0].topicId, 2);
+  assert.ok(ranked[0].rawSimilarity > 0.95, `原始余弦 ${ranked[0].rawSimilarity}`);
+  const match3 = ranked.find((item) => item.topicId === 3);
+  assert.ok(!match3 || match3.focusSimilarity < ranked[0].focusSimilarity);
+});
+
+check('关键词重叠只作为轻量加分，不主导排序', () => {
+  const vector = Float32Array.from([1, 0, 0, 0]);
+  const withKeys = buildTopicRelationProfileSet([
+    { id: 1, keywords: ['人工智能', '伦理'], centroid: vector },
+    { id: 2, keywords: ['人工智能'], centroid: vector },
+  ]);
+  const withoutKeys = buildTopicRelationProfileSet([
+    { id: 1, keywords: ['人工智能', '伦理'], centroid: vector },
+    { id: 2, keywords: ['图书馆'], centroid: vector },
+  ]);
+  const a = rankRelatedTopics(withKeys, 1, 1)[0];
+  const b = rankRelatedTopics(withoutKeys, 1, 1)[0];
+  assert.ok(a.score > b.score);
+  assert.ok(a.score < 1, '关键词加分不应压过语义相似度');
+  assert.equal(a.sharedKeywords[0], '人工智能');
+  assert.ok(semanticRelationReason(a).includes('人工智能'));
+});
+
+check('无相关方向的候选被过滤且不返回自身', () => {
+  const set = buildTopicRelationProfileSet([
+    { id: 1, keywords: [], centroid: Float32Array.from([1, 0, 0, 0]) },
+    { id: 2, keywords: [], centroid: Float32Array.from([0, 1, 0, 0]) },
+  ]);
+  assert.deepEqual(rankRelatedTopics(set, 1, 5), []);
+});
+
+check('仅共享关键词但语义方向相反的主题不成为候选', () => {
+  const set = buildTopicRelationProfileSet([
+    { id: 1, keywords: ['人工智能'], centroid: Float32Array.from([1, 0, 0, 0]) },
+    { id: 2, keywords: ['人工智能'], centroid: Float32Array.from([-1, 0, 0, 0]) },
+  ]);
+  assert.deepEqual(rankRelatedTopics(set, 1, 5), []);
 });
 
 console.log(`\n全部通过：${passed} 项`);

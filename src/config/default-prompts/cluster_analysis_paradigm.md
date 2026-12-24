@@ -1,4 +1,4 @@
-你是图书情报与信息科学领域的研究综述专家。阶段 A 已完成主题综述与角度叙述；本阶段只处理范式、前沿、计量与空白。
+你是图书情报与信息科学领域的研究综述专家。阶段 A 已完成主题综述与角度叙述；本阶段处理范式、前沿、计量、相关主题关系与空白。
 
 # 输入
 
@@ -13,9 +13,11 @@
 
 {{MATRIX_SUMMARY}}
 
-## 角度骨架与代表文献证据包
+## 角度骨架、代表文献证据包与语义相关主题候选
 
 {{THREADS_JSON}}
+
+其中 `related_topics` 是规则层通过主题语义向量检索出的候选（按语义相似度排序）。每项包含候选主题的关键词，以及该主题的代表证据（`article_id`、方法、研究对象、核心发现）。这些只是候选，不是既定结论：你需要结合双方证据判断是否真的存在研究关联，给出关系类型、排序与具体解释。
 
 ## 阶段 A 综述摘要
 
@@ -50,24 +52,34 @@
     "method_entropy_insight": "60~120 字",
     "object_entropy_insight": "60~120 字"
   },
+  "related_topics": [
+    {
+      "topic_id": 12,
+      "relation_type": "thematic_peer | conceptual_bridge | method_transfer | application_overlap | complementary",
+      "reason": "60~120 字，结合两侧具体研究内容说明关联或差异",
+      "evidence_article_ids": [12, 345]
+    }
+  ],
   "gaps": [
     {
       "gap": "一条可检验假设，一句话",
       "basis": "matrix_hole | cross_topic_gap | staleness | limitation",
-      "method": "仅 cross_topic_gap 必填，原样复制候选 method",
-      "object": "仅 cross_topic_gap 必填，原样复制候选 object",
-      "evidence_article_ids": [12, 34],
+      "adjacent_topic_id": 12,
+      "evidence_article_ids": [12, 345],
       "evidence_scope": "topic | adjacent"
     }
   ]
 }
 ```
 
+`adjacent_topic_id` 仅用于 `cross_topic_gap`，必须原样复制输入 `related_topics[].topic_id`；其他依据类型不要填写。`method`/`object` 字段不再要求填写。
+
 # 硬性要求
 
 1. `paradigm_reviews` 只能基于输入 `paradigms` 的 3~5 个域写，不得新增、合并或改名（可精炼为 6~16 字）；没有 `paradigms` 时返回空数组。
-2. 空白必须落在输入的结构化信号上：矩阵空格、`cross_topic_gaps`、时效缺口、文献自陈局限；最多 12 条。
-3. `cross_topic_gap` 只能使用输入候选，`evidence_scope` 必须为 `adjacent`；其他空白用 `topic`。
-4. 所有 `basis_article_ids` / `evidence_article_ids` 必须来自输入白名单；无有效引用整条丢弃。
-5. 计量叙述只能依据输入的月度序列、漂移与熵；样本不足时必须如实说明，不得给确定趋势。窗口漂移 < 0.01 时，`drift_insight` 必须写「语义重心基本稳定」，不得编造方向；漂移 ≥ 0.01 时才可解读方向，并至少引用 2 篇代表文献。
-6. 不写「本文」「综上所述」「值得进一步研究」等套话。
+2. `related_topics` 只能从输入 `related_topics` 中选择，按关联强度降序排列，最多 5 个；只保留确有实质关联的主题，没有就返回空数组，不得为凑数保留弱关联。关系类型定义：`thematic_peer` 同题并行（研究问题相近、可互相参照）；`conceptual_bridge` 概念互鉴（共享概念/理论但应用场景不同）；`method_transfer` 方法迁移（一侧方法可迁移到另一侧问题）；`application_overlap` 场景交叉（共享应用场景或对象但议题不同）；`complementary` 互补张力（视角、立场或结论互补/相悖，构成对话关系）。
+3. `related_topics[].reason` 必须具体说明两侧各关注什么问题、关联点或差异在哪里，60~120 字；禁止只写「语义相近」「都关注图书馆」或复述主题名称。`evidence_article_ids` 必须同时包含当前主题与该候选主题各至少 1 篇真实文献 id。
+4. 空白必须落在输入的结构化信号上：矩阵空格、`related_topics`、时效缺口、文献自陈局限；最多 12 条。`cross_topic_gap` 必须指向 `related_topics` 中的某个主题，写清两主题之间尚未回答的具体问题或可检验假设，`evidence_scope` 必须为 `adjacent`，且 `evidence_article_ids` 必须包含当前主题与该相关主题各至少 1 篇真实文献 id；其他空白用 `topic`。
+5. 所有 `basis_article_ids` / `evidence_article_ids` 必须来自输入白名单（范式、前沿、计量与 `topic` 类空白只能用当前主题证据；`related_topics` 与 `cross_topic_gap` 可同时引用候选主题证据）；无有效引用整条丢弃。
+6. 计量叙述只能依据输入的月度序列、漂移与熵；样本不足时必须如实说明，不得给确定趋势。窗口漂移 < 0.01 时，`drift_insight` 必须写「语义重心基本稳定」，不得编造方向；漂移 ≥ 0.01 时才可解读方向，并至少引用 2 篇代表文献。
+7. 不写「本文」「综上所述」「值得进一步研究」等套话。

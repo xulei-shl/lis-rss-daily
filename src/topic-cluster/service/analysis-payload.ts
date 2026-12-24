@@ -15,7 +15,8 @@ import type { MetricRow } from '../repo/metrics.js';
 import { renderMetricsSummary } from './metrics-builder.js';
 import type { TopicMemberView } from './member-view.js';
 import type { ParadigmDomain } from './paradigm.js';
-import type { CrossTopicGap } from './gap-builder.js';
+import type { RelatedTopicCandidate } from './related-topics.js';
+import { CLUSTER_LIMITS } from '../config.js';
 
 export const ANALYSIS_INPUT_CHAR_BUDGET = 24_000;
 /** L2 证据包总篇数上限；预算再紧也不低于每角度 3 篇核心代表 */
@@ -45,6 +46,8 @@ export interface PackedAnalysisInput {
   changeContext: string;
   evidenceByArticleId: Map<number, EvidencePack>;
   anglePatterns: Map<string, 'linear' | 'divergent'>;
+  /** 实际进入 Prompt 的相关主题候选（已按预算裁剪；LLM 白名单与此保持一致） */
+  relatedTopics: RelatedTopicCandidate[];
 }
 
 export interface PackAnalysisInputParams {
@@ -58,9 +61,9 @@ export interface PackAnalysisInputParams {
   briefs: Map<number, { title: string; aiSummary: string | null; publishedYear: number | null }>;
   previousOverview?: string | null;
   newArticleIds?: number[];
-  /** I3：范式域与跨主题空白候选（阶段 B 使用） */
+  /** 阶段 B：范式域与语义相关主题候选（候选内附带邻题证据白名单） */
   paradigmDomains?: ParadigmDomain[];
-  crossTopicGaps?: CrossTopicGap[];
+  relatedTopics?: RelatedTopicCandidate[];
   budget?: number;
 }
 
@@ -73,6 +76,8 @@ interface PackLimits {
   newArticles: number;
   /** 全局证据包上限；预算越大，可覆盖的代表文献越多 */
   evidenceCap: number;
+  relatedTopicLimit: number;
+  relatedEvidenceLimit: number;
   compact: boolean;
 }
 
@@ -84,6 +89,8 @@ const MAX_LIMITS: PackLimits = {
   months: 12,
   newArticles: 10,
   evidenceCap: MAX_EVIDENCE_ARTICLES,
+  relatedTopicLimit: CLUSTER_LIMITS.relatedTopicCandidateLimit,
+  relatedEvidenceLimit: CLUSTER_LIMITS.relatedTopicEvidenceLimit,
   compact: false,
 };
 
@@ -96,6 +103,8 @@ export function packAnalysisInput(params: PackAnalysisInputParams): PackedAnalys
     stepLimit: clamp(Math.round(12 * Math.sqrt(scale)), 12, 30),
     evidenceLimit: clamp(Math.round(10 * Math.sqrt(scale)), 10, 20),
     evidenceCap: clamp(Math.round(MAX_EVIDENCE_ARTICLES * scale), MAX_EVIDENCE_ARTICLES, 120),
+    relatedTopicLimit: MAX_LIMITS.relatedTopicLimit,
+    relatedEvidenceLimit: MAX_LIMITS.relatedEvidenceLimit,
   };
   const truncated: string[] = [];
 
@@ -113,6 +122,8 @@ export function packAnalysisInput(params: PackAnalysisInputParams): PackedAnalys
       matrixHoles: Math.max(3, Math.floor(limits.matrixHoles * ratio)),
       months: Math.max(3, Math.floor(limits.months * ratio)),
       newArticles: Math.max(3, Math.floor(limits.newArticles * ratio)),
+      relatedTopicLimit: Math.max(3, Math.floor(limits.relatedTopicLimit * ratio)),
+      relatedEvidenceLimit: Math.max(1, Math.floor(limits.relatedEvidenceLimit * ratio)),
       compact: limits.compact || Math.floor(limits.stepLimit * ratio) <= 6,
     };
 
@@ -120,7 +131,9 @@ export function packAnalysisInput(params: PackAnalysisInputParams): PackedAnalys
       next.stepLimit === limits.stepLimit &&
       next.evidenceLimit === limits.evidenceLimit &&
       next.evidenceCap === limits.evidenceCap &&
-      next.matrixCells === limits.matrixCells
+      next.matrixCells === limits.matrixCells &&
+      next.relatedTopicLimit === limits.relatedTopicLimit &&
+      next.relatedEvidenceLimit === limits.relatedEvidenceLimit
     ) {
       break;
     }
@@ -137,6 +150,8 @@ export function packAnalysisInput(params: PackAnalysisInputParams): PackedAnalys
     limits.evidenceCap = 9;
     limits.matrixCells = 6;
     limits.matrixHoles = 3;
+    limits.relatedTopicLimit = 4;
+    limits.relatedEvidenceLimit = 1;
     limits.compact = true;
     truncated.push('紧凑模式：L1 步骤 3、L2 代表 3、字段短截断');
     packed = renderPayload(params, limits);
@@ -199,6 +214,17 @@ function renderPayload(
     };
   });
 
+  const includedRelatedTopics: RelatedTopicCandidate[] = (params.relatedTopics ?? [])
+    .slice(0, limits.relatedTopicLimit)
+    .map((topic) => {
+      const evidence = topic.evidence.slice(0, limits.relatedEvidenceLimit);
+      return {
+        ...topic,
+        evidence,
+        evidenceArticleIds: evidence.map((item) => item.articleId),
+      };
+    });
+
   const threadsJson = JSON.stringify(
     {
       angles,
@@ -227,16 +253,26 @@ function renderPayload(
             })),
           }
         : {}),
-      ...(params.crossTopicGaps && params.crossTopicGaps.length > 0
+      ...(includedRelatedTopics.length > 0
         ? {
-            cross_topic_gaps: params.crossTopicGaps.map((gap) => ({
-              method: gap.method,
-              object: gap.object,
-              method_count: gap.methodCount,
-              object_count: gap.objectCount,
-              adjacent_topic_id: gap.adjacentTopicId,
-              adjacent_topic_name: gap.adjacentTopicName,
-              evidence_article_ids: gap.evidenceArticleIds,
+            related_topics: includedRelatedTopics.map((topic) => ({
+              topic_id: topic.topicId,
+              name: truncate(topic.name, 40),
+              keywords: topic.keywords.slice(0, 5),
+              focus_similarity: topic.focusSimilarity,
+              keyword_overlap: topic.keywordOverlap,
+              shared_keywords: topic.sharedKeywords.slice(0, 4),
+              evidence: topic.evidence.map((item) => ({
+                article_id: item.articleId,
+                title: truncate(item.title, limits.compact ? 32 : 48),
+                year: item.year,
+                method: truncate(item.method, 30),
+                study_object: truncate(item.studyObject, 50),
+                core_finding: truncate(
+                  item.coreFinding,
+                  limits.compact ? 45 : 70
+                ),
+              })),
             })),
           }
         : {}),
@@ -259,6 +295,7 @@ function renderPayload(
     changeContext,
     evidenceByArticleId: evidence,
     anglePatterns: new Map(params.threads.map((thread) => [thread.angle_key, thread.pattern_type])),
+    relatedTopics: includedRelatedTopics,
   };
 }
 

@@ -17,7 +17,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--bg-subtle, rgba(0, 0, 0, 0.04));
-  color: var(--text-secondary);
+  color: var(--text-secondary, #4b5563);
   font-size: var(--text-xs, 12px);
   line-height: 1.4;
   white-space: nowrap;
@@ -31,7 +31,7 @@
 
 .cluster-tag-subtle {
   background: var(--bg-subtle, rgba(0, 0, 0, 0.03));
-  color: var(--text-secondary);
+  color: var(--text-secondary, #4b5563);
   font-size: 11px;
 }
 

@@ -174,10 +174,19 @@ export function renderGaps(detail, articleIndex) {
         (gap.evidenceScope === 'adjacent' ? ' · 跨主题' : '') +
       '</span>';
 
+      const adjacentTopic = gap.adjacentTopicName
+        ? '<a class="cluster-gap-adjacent" href="/clusters/' +
+            encodeURIComponent(String(gap.adjacentTopicId || '')) +
+            '" title="查看关联主题：' + escapeHtml(gap.adjacentTopicName) + '">' +
+            '<span>关联主题</span>' +
+            '<span class="cluster-gap-adjacent-name">' + escapeHtml(gap.adjacentTopicName) + '</span>' +
+          '</a>'
+        : '';
+
       return (
         '<div class="cluster-gap-entry">' +
           '<div class="cluster-gap-header">' +
-            basisBadge +
+            '<div class="cluster-gap-meta">' + basisBadge + adjacentTopic + '</div>' +
             (evidence ? '<div class="cluster-evidence">' + evidence + '</div>' : '') +
           '</div>' +
           '<div class="cluster-gap-text">' + escapeHtml(gap.gap) + '</div>' +
@@ -205,8 +214,16 @@ export function renderAdjacent(detail) {
   if (adjacent.length === 0) return '';
 
   const items = adjacent
-    .map(
-      (topic) =>
+    .map((topic) => {
+      const relationLabel = topic.relationLabel || '语义邻近';
+      const reason = topic.reason || '';
+      const keywords = (topic.sharedKeywords || []).slice(0, 3);
+      const evidence = topic.evidence || [];
+      const evidenceTip = evidence.length
+        ? '依据文献：\n' + evidence.map((a, idx) => (idx + 1) + '. ' + a.title).join('\n')
+        : '';
+
+      return (
         '<a class="cluster-adjacent-card" href="/clusters/' + encodeURIComponent(topic.slug) + '">' +
           '<div class="cluster-adjacent-header">' +
             '<span class="cluster-adjacent-name">' + escapeHtml(topic.name) + '</span>' +
@@ -215,35 +232,25 @@ export function renderAdjacent(detail) {
               '<polyline points="7 7 17 7 17 17"></polyline>' +
             '</svg>' +
           '</div>' +
+          (reason ? '<p class="cluster-adjacent-reason">' + escapeHtml(reason) + '</p>' : '') +
           '<div class="cluster-adjacent-tags">' +
-            (topic.sharedMethod
-              ? '<span class="cluster-tag cluster-tag-shared cluster-tag-shared-method" title="与当前主题共享研究方法">' +
-                  '<svg class="cluster-tag-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-                    '<polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>' +
-                    '<polyline points="2 17 12 22 22 17"></polyline>' +
-                    '<polyline points="2 12 12 17 22 12"></polyline>' +
-                  '</svg>' +
-                  '<span>同研究方法</span>' +
-                '</span>'
-              : '') +
-            (topic.sharedObject
-              ? '<span class="cluster-tag cluster-tag-shared cluster-tag-shared-object" title="与当前主题共享研究对象">' +
-                  '<svg class="cluster-tag-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-                    '<circle cx="12" cy="12" r="10"></circle>' +
-                    '<circle cx="12" cy="12" r="4"></circle>' +
-                  '</svg>' +
-                  '<span>同研究对象</span>' +
-                '</span>'
+            '<span class="cluster-tag cluster-tag-accent">' + escapeHtml(relationLabel) + '</span>' +
+            keywords
+              .map((keyword) => '<span class="cluster-tag cluster-tag-subtle">' + escapeHtml(keyword) + '</span>')
+              .join('') +
+            (evidence.length
+              ? '<span class="cluster-adjacent-evidence" title="' + escapeHtml(evidenceTip) + '">依据 ' + evidence.length + ' 篇</span>'
               : '') +
           '</div>' +
         '</a>'
-    )
+      );
+    })
     .join('');
 
   const adjacentChip = renderInlineNoticeChip({
     tone: 'info',
-    shortText: '共享方法/对象之平行分支',
-    fullText: '与当前研究方向共享方法或研究对象、但归属于平行分支的关联主题。',
+    shortText: '语义检索 + 专家复核关联',
+    fullText: '基于主题语义向量检索并经 LLM 结合两侧文献证据复核的相关主题，可能存在议题并行、概念互鉴、方法迁移、场景交叉或互补张力。',
     extraClass: 'cluster-section-notice'
   });
 
@@ -251,8 +258,7 @@ export function renderAdjacent(detail) {
     '<section class="cluster-section">' +
       '<div class="cluster-section-header">' +
         '<h2 class="cluster-section-title">' +
-          '<svg class="section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-            '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>' +
+          '<svg class="section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>' +
             '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>' +
           '</svg>' +
           '<span>邻近与交叉主题 (' + adjacent.length + ')</span>' +

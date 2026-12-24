@@ -31,8 +31,8 @@ export const RUN_STATUS_LABELS = {
 export const BASIS_LABELS = {
   llm_analysis: '依据：LLM分析',
   matrix_hole: '依据：方法×对象覆盖空缺',
-  cross_topic_gap: '依据：邻近主题间的交叉空白',
-  adjacent_topic: '依据：邻近主题间的空白',
+  cross_topic_gap: '依据：相关主题间的交叉空白',
+  adjacent_topic: '依据：相关主题间的空白',
   staleness: '依据：该方向近期无新增',
   limitation: '依据：文献自陈局限'
 };
@@ -227,8 +227,8 @@ export function getDetailNotices(detail) {
       tone: 'info',
       iconSvg: ANALYSIS_NOTICE_ICONS.info,
       fullHtml:
-        '<strong>矩阵与空白 · 邻近交叉主题（' + adjacentCount + ' 个）：</strong>' +
-        '与当前研究方向共享方法或研究对象、但归属于平行分支的关联主题。'
+        '<strong>矩阵与空白 · 相关主题（' + adjacentCount + ' 个）：</strong>' +
+        '基于主题语义向量检索并经 LLM 结合两侧文献证据复核的相关主题，可能存在议题并行、概念互鉴、方法迁移、场景交叉或互补张力。'
     });
   }
 

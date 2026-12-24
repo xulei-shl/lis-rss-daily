@@ -29,9 +29,9 @@ import { listThreadArticles, listThreads, updateThreadNarrative } from '../repo/
 import { getTopicById } from '../repo/topics.js';
 import { getArticleBriefs } from '../source.js';
 import { describePackedInput, packAnalysisInput, type PackedAnalysisInput } from './analysis-payload.js';
-import { buildCrossTopicGaps, type CrossTopicGap } from './gap-builder.js';
+import { buildRelatedTopicCandidates } from './related-topics.js';
 import { materializeTopicGaps } from './gap-materializer.js';
-import { blobToVector } from '../domain/vector.js';
+import { blobToVector, centroidOf } from '../domain/vector.js';
 import { buildMatrix } from './matrix.js';
 import { loadTopicMembers } from './member-view.js';
 import { buildParadigmDomains, type ParadigmDomain } from './paradigm.js';
@@ -117,7 +117,17 @@ export async function runTopicAnalysis(
   const previousResult = previous ? parseStoredResult(previous.analysis_json) : null;
 
   const paradigmDomains = buildParadigmDomains(matrix, members).domains;
-  const crossTopicGaps = await buildCrossTopicGaps(topicId, dbTopic.set_version, members);
+  const primaryVectors = members.filter((member) => member.isPrimary).map((member) => member.vector);
+  const sourceCentroid = dbTopic.centroid
+    ? blobToVector(dbTopic.centroid)
+    : primaryVectors.length > 0
+      ? centroidOf(primaryVectors)
+      : null;
+  const relatedTopics = await buildRelatedTopicCandidates({
+    topicId,
+    setVersion: dbTopic.set_version,
+    sourceCentroid,
+  });
 
   const packParams = {
     topicName: dbTopic.name,
@@ -134,11 +144,11 @@ export async function runTopicAnalysis(
     ...packParams,
     budget: CLUSTER_CONFIG.analysisInputCharBudget,
   });
-  // 阶段 B 额外携带范式域与跨主题空白；阶段 A 不付这份 token。
+  // 阶段 B 额外携带范式域与语义相关主题候选；阶段 A 不付这份 token。
   const packedB = packAnalysisInput({
     ...packParams,
     paradigmDomains,
-    crossTopicGaps,
+    relatedTopics,
     budget: CLUSTER_CONFIG.analysisInputCharBudget,
   });
 
@@ -151,6 +161,13 @@ export async function runTopicAnalysis(
     representativeIds: threadArticleRows
       .filter((row) => row.is_representative === 1)
       .map((row) => row.article_id),
+    relatedTopicSignature: relatedTopics.map(
+      (topic) =>
+        `${topic.topicId}:${topic.score.toFixed(4)}:${topic.name}:${topic.keywords.join(',')}:` +
+        topic.evidence
+          .map((item) => `${item.articleId}:${item.method}:${item.studyObject}:${item.coreFinding}`)
+          .join('.')
+    ),
   });
 
   if (!options.force && previous && previous.input_hash === inputHash) {
@@ -172,7 +189,6 @@ export async function runTopicAnalysis(
           inputHash,
           phaseA,
           paradigmDomains,
-          crossTopicGaps,
         });
       }
     }
@@ -224,7 +240,6 @@ export async function runTopicAnalysis(
       inputHash,
       phaseA,
       paradigmDomains,
-      crossTopicGaps,
     });
   } catch (error) {
     return markFailed(topicId, members.length, matrix, inputHash, previous, error);
@@ -244,7 +259,6 @@ async function runPhaseB(args: {
   inputHash: string;
   phaseA: PhaseAResult;
   paradigmDomains: ParadigmDomain[];
-  crossTopicGaps: CrossTopicGap[];
 }): Promise<AnalysisRunResult> {
   try {
     const phaseB = await synthesizeParadigms({
@@ -255,14 +269,11 @@ async function runPhaseB(args: {
       threadsJson: args.packed.threadsJson,
       matrixSummary: args.packed.matrixSummary,
       changeContext: args.packed.changeContext,
-      allowedArticleIds: new Set([
-        ...args.members.map((member) => member.articleId),
-        ...args.crossTopicGaps.flatMap((gap) => gap.evidenceArticleIds),
-      ]),
+      allowedArticleIds: new Set(args.members.map((member) => member.articleId)),
       evidenceByArticleId: args.packed.evidenceByArticleId,
       anglePatterns: args.packed.anglePatterns,
       synthesis: args.phaseA.synthesis,
-      crossTopicGaps: args.crossTopicGaps,
+      relatedTopics: args.packed.relatedTopics,
       paradigmDomains: args.paradigmDomains,
     });
 
@@ -405,14 +416,18 @@ function computeInputHash(input: {
   facetTexts: string[];
   angleKeys: string[];
   representativeIds: number[];
+  relatedTopicSignature: string[];
 }): string {
   const hash = createHash('sha256');
-  // v2 分析契约上线后旧缓存必须失效，否则会跳过两阶段重算。
-  hash.update(`contract:v2|topic:${input.topicId}|name:${input.name}`);
+  // 关联分析与跨主题空白契约升级后，旧缓存必须失效并重算。
+  hash.update(`contract:v3|topic:${input.topicId}|name:${input.name}`);
   hash.update(`|facet:${CLUSTER_CONFIG.facetContractVersion}`);
   hash.update(`|members:${input.memberIds.join(',')}`);
   hash.update(`|angles:${input.angleKeys.join(',')}`);
   hash.update(`|representatives:${input.representativeIds.join(',')}`);
+  if (input.relatedTopicSignature.length > 0) {
+    hash.update(`|related:${input.relatedTopicSignature.join(';')}`);
+  }
   for (const text of input.facetTexts) hash.update(`|${text}`);
   return hash.digest('hex');
 }
@@ -461,10 +476,12 @@ function parseStoredResult(raw: string | null | undefined): AnalysisResult | nul
         consensus: Array.isArray(parsed.consensus) ? parsed.consensus : [],
         controversies: Array.isArray(parsed.controversies) ? parsed.controversies : [],
         historySummary: typeof parsed.historySummary === 'string' ? parsed.historySummary : null,
+        relatedTopics: [],
       };
     }
     return {
       ...(parsed as AnalysisResult),
+      relatedTopics: Array.isArray(parsed.relatedTopics) ? parsed.relatedTopics : [],
       phaseBStatus: parsed.phaseBStatus ?? 'pending',
     };
   } catch {

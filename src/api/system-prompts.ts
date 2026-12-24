@@ -64,7 +64,7 @@ const DEFAULT_PROMPT_CONFIG: Record<
   },
   cluster_analysis_paradigm: {
     fileName: 'cluster_analysis_paradigm.md',
-    name: '主题聚类分析阶段 B（范式、前沿、计量与空白）',
+    name: '主题聚类分析阶段 B（范式、前沿、计量、关联与空白）',
   },
   cluster_naming: { fileName: 'cluster_naming.md', name: '默认主题聚类主题命名提示词' },
   cluster_deep_review: {

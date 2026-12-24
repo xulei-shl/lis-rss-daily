@@ -328,6 +328,102 @@ check('阶段 B 丢弃无法回链的空白，保留合法空白', () => {
   assert.equal(result.gaps[0].gap, '可检验空白');
 });
 
+check('阶段 B 校验相关主题关系与跨主题空白的两侧证据', () => {
+  const phaseA = parsePhaseA({ synthesis: {}, angles: [] }, contractInput);
+  const input: ParadigmInput = {
+    ...contractInput,
+    synthesis: phaseA.synthesis,
+    relatedTopics: [
+      {
+        topicId: 2,
+        name: '邻近主题',
+        keywords: ['图书'],
+        score: 0.42,
+        focusSimilarity: 0.42,
+        rawSimilarity: 0.9,
+        keywordOverlap: 0,
+        sharedKeywords: [],
+        evidence: [
+          {
+            articleId: 2,
+            title: '邻题证据',
+            year: 2024,
+            method: '实验研究',
+            studyObject: '公共图书馆',
+            coreFinding: '邻题发现',
+          },
+        ],
+        evidenceArticleIds: [2],
+      },
+    ],
+  };
+  const result = parsePhaseB(
+    {
+      paradigm_reviews: [],
+      related_topics: [
+        {
+          topic_id: 2,
+          relation_type: 'conceptual_bridge',
+          reason: '两个主题共享理论视角但分别落在不同服务场景。',
+          evidence_article_ids: [1, 2],
+        },
+        {
+          topic_id: 2,
+          relation_type: 'conceptual_bridge',
+          reason: '重复主题应被去重。',
+          evidence_article_ids: [1, 2],
+        },
+        {
+          topic_id: 99,
+          relation_type: 'thematic_peer',
+          reason: '候选外主题应被丢弃。',
+          evidence_article_ids: [1, 2],
+        },
+        {
+          topic_id: 2,
+          relation_type: 'thematic_peer',
+          reason: '只有单侧证据的解释不可靠。',
+          evidence_article_ids: [1],
+        },
+      ],
+      gaps: [
+        {
+          gap: '跨主题空白需要结合两个主题的证据验证。',
+          basis: 'cross_topic_gap',
+          adjacent_topic_id: 2,
+          evidence_article_ids: [1, 2],
+          evidence_scope: 'adjacent',
+        },
+        {
+          gap: '缺少邻题证据的跨主题空白应被丢弃。',
+          basis: 'cross_topic_gap',
+          adjacent_topic_id: 2,
+          evidence_article_ids: [1],
+          evidence_scope: 'adjacent',
+        },
+        {
+          gap: '指向候选外主题的空白应被丢弃。',
+          basis: 'cross_topic_gap',
+          adjacent_topic_id: 99,
+          evidence_article_ids: [1, 2],
+          evidence_scope: 'adjacent',
+        },
+      ],
+    },
+    input
+  );
+  assert.equal(result.relatedTopics.length, 1);
+  assert.equal(result.relatedTopics[0].topicId, 2);
+  assert.equal(result.relatedTopics[0].relationType, 'conceptual_bridge');
+  assert.equal(result.relatedTopics[0].relationLabel, '概念互鉴');
+  assert.deepEqual(result.relatedTopics[0].evidenceArticleIds, [1, 2]);
+  assert.equal(result.gaps.length, 1);
+  assert.equal(result.gaps[0].basis, 'cross_topic_gap');
+  assert.equal(result.gaps[0].adjacentTopicId, 2);
+  assert.equal(result.gaps[0].adjacentTopicName, '邻近主题');
+  assert.deepEqual(result.gaps[0].evidenceArticleIds, [1, 2]);
+});
+
 check('大上下文预算会放大证据与步骤，但不超预算', () => {
   const budget = 87_692;
   const packed = packAnalysisInput({
@@ -350,7 +446,7 @@ check('大上下文预算会放大证据与步骤，但不超预算', () => {
   assert.ok(parsed.angles.some((angle) => angle.steps.length > 6));
 });
 
-check('阶段 B 携带范式域与跨主题空白时仍不超过 24k 字符', () => {
+check('阶段 B 携带范式域与语义相关主题候选时仍不超过 24k 字符', () => {
   const { domains } = buildParadigmDomains(matrix, members);
   const packed = packAnalysisInput({
     topicName: '测试主题',
@@ -362,15 +458,27 @@ check('阶段 B 携带范式域与跨主题空白时仍不超过 24k 字符', ()
     metrics,
     briefs,
     paradigmDomains: domains,
-    crossTopicGaps: [
+    relatedTopics: [
       {
-        method: '实验研究',
-        object: '公共图书馆',
-        methodCount: 20,
-        objectCount: 12,
-        adjacentTopicId: 2,
-        adjacentTopicName: '邻近主题',
-        evidenceArticleIds: [1, 25],
+        topicId: 2,
+        name: '邻近主题',
+        keywords: ['测试', '图书'],
+        score: 0.42,
+        focusSimilarity: 0.42,
+        rawSimilarity: 0.9,
+        keywordOverlap: 0.2,
+        sharedKeywords: ['测试'],
+        evidence: [
+          {
+            articleId: 25,
+            title: '邻近主题证据',
+            year: 2024,
+            method: '实验研究',
+            studyObject: '公共图书馆',
+            coreFinding: '邻近主题的具体发现',
+          },
+        ],
+        evidenceArticleIds: [25],
       },
     ],
   });
@@ -380,10 +488,12 @@ check('阶段 B 携带范式域与跨主题空白时仍不超过 24k 字符', ()
   );
   const parsed = JSON.parse(packed.threadsJson) as {
     paradigms?: Array<{ representative_ids: number[] }>;
-    cross_topic_gaps?: Array<{ method: string }>;
+    related_topics?: Array<{ topic_id: number; evidence: Array<{ article_id: number }> }>;
   };
   assert.ok(parsed.paradigms && parsed.paradigms.length >= 3);
-  assert.equal(parsed.cross_topic_gaps?.[0].method, '实验研究');
+  assert.equal(parsed.related_topics?.[0].topic_id, 2);
+  assert.equal(parsed.related_topics?.[0].evidence[0].article_id, 25);
+  assert.deepEqual(packed.relatedTopics[0].evidenceArticleIds, [25]);
   assert.ok(parsed.paradigms.every((domain) => domain.representative_ids.length <= 7));
 });
 

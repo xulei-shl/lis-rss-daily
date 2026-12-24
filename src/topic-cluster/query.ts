@@ -19,7 +19,12 @@ import {
 } from '../db.js';
 import type { AnalysisStatus } from './config.js';
 import type { Trend } from './domain/metrics.js';
-import { emptyAnalysisResult, type AnalysisResult, type GapBasis } from './llm/analysis.js';
+import {
+  emptyAnalysisResult,
+  type AnalysisResult,
+  type GapBasis,
+  type RelatedTopicAssessment,
+} from './llm/analysis.js';
 import type { MatrixResult } from './service/matrix.js';
 import { listTopicMetrics, type MetricRow } from './repo/metrics.js';
 import { listThreads, listThreadArticles } from './repo/threads.js';
@@ -36,7 +41,16 @@ import { listFacetsByArticleIds } from './repo/facets.js';
 import { parseFacetFields, type DatePrecision, type FacetFields } from './domain/facet.js';
 import { deriveAngleLabel } from './domain/chaining.js';
 import { normalizeMethodKeys, normalizeObjectKeys } from './domain/vocab.js';
-import { CLUSTER_CONFIG } from './config.js';
+import { CLUSTER_CONFIG, CLUSTER_LIMITS } from './config.js';
+import { blobToVector } from './domain/vector.js';
+import {
+  buildTopicRelationProfileSet,
+  rankRelatedTopics,
+  semanticRelationReason,
+  RELATED_RELATION_LABELS,
+  SEMANTIC_RELATION_LABEL,
+  type RelatedRelationType,
+} from './domain/relation.js';
 import { computeNextCronRun, formatRunTimeLabel } from './next-run.js';
 import { countFacetSourceArticles } from './source.js';
 import { getArticleBriefs } from './source.js';
@@ -285,6 +299,19 @@ export interface TopicDocumentItem {
   createdAt: string;
 }
 
+export interface AdjacentTopic {
+  id: number;
+  slug: string;
+  name: string;
+  /** LLM 复核后的关系类型；null 表示仅规则语义候选，尚未经专家复核 */
+  relationType: RelatedRelationType | null;
+  relationLabel: string;
+  reason: string;
+  sharedKeywords: string[];
+  score: number;
+  evidence: Array<{ id: number; title: string; url: string | null }>;
+}
+
 export interface TopicDetail {
   id: number;
   slug: string;
@@ -316,8 +343,8 @@ export interface TopicDetail {
     removed: number;
     migratedIn: number;
   } | null;
-  /** 同一版本下的邻近主题（用于「主题间关系」展示） */
-  adjacent: Array<{ id: number; slug: string; name: string; sharedMethod: boolean; sharedObject: boolean }>;
+  /** 同一版本下的相关主题（语义向量检索候选 + LLM 复核的关系类型与解释） */
+  adjacent: AdjacentTopic[];
   /** 主题内语义子簇的深度综述 */
   reviews: TopicReviewItem[];
   /** 该主题内部的洞察报告（综合本主题多个综述子簇） */
@@ -371,14 +398,40 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
   const analysis = parseAnalysis(analysisRow?.analysis_json ?? null);
   const gapArticleIds = (analysis?.gaps || []).flatMap((gap) => gap.evidenceArticleIds || []);
   const activeGapEvidenceIds = gapRows.flatMap((r) => parseNumberArray(r.evidence_ids_json));
+  const relatedTopicsReviewed =
+    analysis?.phaseBStatus === 'ok' && hasStoredRelatedTopics(analysisRow?.analysis_json);
+  const adjacentBase = buildAdjacentTopics({
+    topicId: topic.id,
+    topics: versionTopics,
+    assessments: analysis?.relatedTopics ?? [],
+    displayLimit: CLUSTER_LIMITS.relatedTopicDisplayLimit,
+    candidateLimit: CLUSTER_LIMITS.relatedTopicCandidateLimit,
+    preferAssessments: relatedTopicsReviewed,
+  });
+  const adjacentEvidenceIds = adjacentBase.flatMap((item) => item.evidenceArticleIds);
   const allNeededArticleIds = [
     ...new Set([
       ...members.map((member) => member.articleId),
       ...gapArticleIds,
       ...activeGapEvidenceIds,
+      ...adjacentEvidenceIds,
     ]),
   ];
   const briefs = await getArticleBriefs(allNeededArticleIds);
+  const adjacent: AdjacentTopic[] = adjacentBase.map((item) => ({
+    id: item.id,
+    slug: item.slug,
+    name: item.name,
+    relationType: item.relationType,
+    relationLabel: item.relationLabel,
+    reason: item.reason,
+    sharedKeywords: item.sharedKeywords,
+    score: item.score,
+    evidence: item.evidenceArticleIds.map((id) => {
+      const brief = briefs.get(id);
+      return { id, title: brief?.title ?? `#${id}`, url: brief?.url ?? null };
+    }),
+  }));
 
   const stepOf = (row: ThreadArticlesSelection): TopicArticleStep => {
     const member = members.find((item) => item.articleId === row.article_id);
@@ -471,7 +524,9 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
   const gapTextById: Record<number, string> = {};
   for (const row of gapRows) gapTextById[row.id] = row.gap;
   const refTitles = { reviews: reviewTitleById, gaps: gapTextById };
-  const uniqueEvidenceIds = [...new Set([...gapArticleIds, ...activeGapEvidenceIds])];
+  const uniqueEvidenceIds = [
+    ...new Set([...gapArticleIds, ...activeGapEvidenceIds, ...adjacentEvidenceIds]),
+  ];
 
   return {
     id: topic.id,
@@ -534,7 +589,7 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
       sourceRebalancedArticles: run.sourceRebalance.articles,
       errorMessage: run.errorMessage,
     })),
-    adjacent: await findAdjacentTopics(topic.id, topic.set_version, members),
+    adjacent,
     reviews: reviewRows
       .map((row) => {
         const normKey = row.review_key.replace(/^rv-/, '');
@@ -962,67 +1017,104 @@ export async function resolveTopic(slugOrId: string) {
   return newTopicId ? getTopicById(newTopicId) : undefined;
 }
 
+type AdjacentTopicBase = Omit<AdjacentTopic, 'evidence'> & { evidenceArticleIds: number[] };
+
 /**
- * 邻近主题：共享方法或研究对象的其他主题（最多 5 个）。
- * 用途是给「交叉研究空白」提供上下文——两个相邻主题却从不共用某方法，就是候选空白。
+ * 相关主题：先用主题质心（全局中心化后的聚焦方向）检索语义候选，
+ * 再叠加阶段 B LLM 复核过的关系类型与解释。
+ * 阶段 B 已复核时只保留专家确认的关联；未复核时以「语义邻近」透明兜底。
  */
-async function findAdjacentTopics(
-  topicId: number,
-  setVersion: number,
-  members: QueryMember[]
-): Promise<TopicDetail['adjacent']> {
-  const myMethods = new Set(members.flatMap((member) => member.methodKeys));
-  const myObjects = new Set(members.flatMap((member) => member.objectKeys));
-  if (myMethods.size === 0 && myObjects.size === 0) return [];
+function buildAdjacentTopics(input: {
+  topicId: number;
+  topics: ClusterTopicsSelection[];
+  assessments: RelatedTopicAssessment[];
+  displayLimit: number;
+  candidateLimit: number;
+  preferAssessments: boolean;
+}): AdjacentTopicBase[] {
+  if (input.topics.length <= 1 || input.displayLimit <= 0) return [];
 
-  const others = await getDb()
-    .selectFrom('article_topic_links as l')
-    .innerJoin('cluster_topics as t', 't.id', 'l.topic_id')
-    .where('l.set_version', '=', setVersion)
-    .where('l.topic_id', '!=', topicId)
-    .select(['t.id as id', 't.slug as slug', 't.name as name', 'l.article_id as article_id'])
-    .execute();
-  if (others.length === 0) return [];
+  const relationInputs = [];
+  for (const topic of input.topics) {
+    if (!topic.centroid || topic.centroid.length === 0) continue;
+    relationInputs.push({
+      id: topic.id,
+      keywords: parseStringArray(topic.keywords),
+      centroid: blobToVector(topic.centroid),
+    });
+  }
+  const profileSet = buildTopicRelationProfileSet(relationInputs);
+  const candidates = rankRelatedTopics(profileSet, input.topicId, input.candidateLimit);
+  if (candidates.length === 0) return [];
 
-  const facets = await listFacetsByArticleIds([...new Set(others.map((row) => row.article_id))]);
-  const facetMap = new Map(facets.map((facet) => [facet.article_id, facet]));
+  const topicById = new Map(input.topics.map((topic) => [topic.id, topic]));
+  const candidateById = new Map(candidates.map((match) => [match.topicId, match]));
+  const picked = new Set<number>();
+  const out: AdjacentTopicBase[] = [];
 
-  const scoreByTopic = new Map<
-    number,
-    { id: number; slug: string; name: string; sharedMethod: boolean; sharedObject: boolean; score: number }
-  >();
+  for (const assessment of input.assessments) {
+    if (out.length >= input.displayLimit) break;
+    if (picked.has(assessment.topicId)) continue;
+    const match = candidateById.get(assessment.topicId);
+    const topic = topicById.get(assessment.topicId);
+    if (!match || !topic) continue;
 
-  for (const row of others) {
-    const facetRow = facetMap.get(row.article_id);
-    const facet = facetRow ? parseFacetFields(facetRow.facet_json) : null;
-    if (!facet) continue;
-
-    const sharedMethod = normalizeMethodKeys(facet.method).some((key) => myMethods.has(key));
-    const sharedObject = normalizeObjectKeys(facet.study_object).some((key) => myObjects.has(key));
-    if (!sharedMethod && !sharedObject) continue;
-
-    const existing = scoreByTopic.get(row.id);
-    const score = (sharedMethod ? 1 : 0) + (sharedObject ? 1 : 0);
-    if (existing) {
-      existing.sharedMethod = existing.sharedMethod || sharedMethod;
-      existing.sharedObject = existing.sharedObject || sharedObject;
-      existing.score += score;
-    } else {
-      scoreByTopic.set(row.id, {
-        id: row.id,
-        slug: row.slug,
-        name: row.name,
-        sharedMethod,
-        sharedObject,
-        score,
-      });
-    }
+    picked.add(assessment.topicId);
+    out.push({
+      id: topic.id,
+      slug: topic.slug,
+      name: topic.name,
+      relationType: assessment.relationType,
+      relationLabel:
+        assessment.relationLabel ||
+        RELATED_RELATION_LABELS[assessment.relationType] ||
+        SEMANTIC_RELATION_LABEL,
+      reason: assessment.reason,
+      sharedKeywords: match.sharedKeywords.slice(0, 4),
+      score: match.score,
+      evidenceArticleIds: (assessment.evidenceArticleIds ?? []).filter(
+        (id) => Number.isInteger(id) && id > 0
+      ),
+    });
   }
 
-  return [...scoreByTopic.values()]
-    .sort((a, b) => b.score - a.score || a.id - b.id)
-    .slice(0, 5)
-    .map(({ id, slug, name, sharedMethod, sharedObject }) => ({ id, slug, name, sharedMethod, sharedObject }));
+  if (input.preferAssessments) {
+    // 阶段 B 已复核：尊重专家的筛选与排序（返回空数组即不再凑数）。
+    // 仅当旧评估的所有候选都已跌出当前候选池时，退回新语义候选。
+    if (out.length > 0 || input.assessments.length === 0) return out;
+  }
+
+  for (const match of candidates) {
+    if (out.length >= input.displayLimit) break;
+    if (picked.has(match.topicId)) continue;
+    const topic = topicById.get(match.topicId);
+    if (!topic) continue;
+
+    picked.add(match.topicId);
+    out.push({
+      id: topic.id,
+      slug: topic.slug,
+      name: topic.name,
+      relationType: null,
+      relationLabel: SEMANTIC_RELATION_LABEL,
+      reason: semanticRelationReason(match, parseStringArray(topic.keywords)),
+      sharedKeywords: match.sharedKeywords.slice(0, 4),
+      score: match.score,
+      evidenceArticleIds: [],
+    });
+  }
+
+  return out;
+}
+
+function hasStoredRelatedTopics(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return Boolean(parsed) && typeof parsed === 'object' && Array.isArray(parsed.relatedTopics);
+  } catch {
+    return false;
+  }
 }
 
 function toTopicCard(row: {
@@ -1084,6 +1176,7 @@ function parseAnalysis(raw: string | null | undefined): AnalysisResult | null {
       paradigmReviews: Array.isArray(parsed.paradigmReviews) ? parsed.paradigmReviews : [],
       frontierInsights: parsed.frontierInsights ?? null,
       bibliometrics: parsed.bibliometrics ?? null,
+      relatedTopics: Array.isArray(parsed.relatedTopics) ? parsed.relatedTopics : [],
       phaseBStatus: parsed.phaseBStatus ?? 'pending',
     };
   } catch {
