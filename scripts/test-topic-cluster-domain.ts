@@ -580,6 +580,65 @@ check('二级聚类：杜绝滚雪球黑洞，156 篇多专题切分为同质子
   }
 });
 
+check('高基线连续相似度下不再退化为单一巨型簇（最大簇占比回归）', () => {
+  // 模拟真实主题内嵌入：所有文献围绕同一基向量小幅随机扰动，
+  // 两两相似度整体处于高基线（中位数约 0.74）——旧算法会全部并成 1 个簇（占比 100%）。
+  const rnd = makeRandom(1);
+  const items: ChainItem[] = Array.from({ length: 80 }, (_, index) => {
+    const vector = new Float32Array(24);
+    vector[0] = 1;
+    for (let d = 1; d < vector.length; d += 1) vector[d] = (rnd() - 0.5) * 0.42;
+    return {
+      articleId: index + 1,
+      vector: normalize(vector),
+      eventDate: '2025-01-01',
+      precision: 'day' as const,
+      methodKeys: ['实验研究'],
+      objectKeys: ['高校图书馆'],
+    };
+  });
+
+  const subtopics = groupSubtopics(items, 0.70, { maxSubtopics: 8 });
+  const sizes = subtopics.map((s) => s.members.length).sort((a, b) => b - a);
+  assert.equal(sizes.reduce((sum, size) => sum + size, 0), 80, '成员不应丢失');
+  assert.equal(subtopics.length, 8, '应切分为目标簇数而非退化成单簇');
+  assert.equal(new Set(subtopics.map((s) => s.subtopicKey)).size, subtopics.length);
+
+  const maxShare = sizes[0] / 80;
+  assert.ok(maxShare <= 0.35, `最大簇占比应受控，实际 ${maxShare.toFixed(3)}`);
+});
+
+check('高基线混合分布下不再出现“巨型簇 + 2 篇残差簇”形态', () => {
+  // 模拟旧实现最典型的失败形态：1 个超大簇 + 多个 2 篇残差簇。
+  const rnd = makeRandom(1);
+  const items: ChainItem[] = Array.from({ length: 80 }, (_, index) => {
+    const vector = new Float32Array(32);
+    vector[0] = 1;
+    for (let d = 1; d < vector.length; d += 1) vector[d] = (rnd() - 0.5) * 0.48;
+    return {
+      articleId: index + 1,
+      vector: normalize(vector),
+      eventDate: '2025-01-01',
+      precision: 'day' as const,
+      methodKeys: ['实验研究'],
+      objectKeys: ['高校图书馆'],
+    };
+  });
+
+  const subtopics = groupSubtopics(items, 0.70, { maxSubtopics: 8 });
+  const sizes = subtopics.map((s) => s.members.length).sort((a, b) => b - a);
+  assert.equal(sizes.reduce((sum, size) => sum + size, 0), 80, '成员不应丢失');
+
+  const maxShare = sizes[0] / 80;
+  assert.ok(maxShare <= 0.4, `最大簇占比应受控，实际 ${maxShare.toFixed(3)}`);
+  const residual = subtopics.filter((s) => s.members.length <= 2);
+  assert.equal(
+    residual.length,
+    0,
+    `不应产生 2 篇级残差簇，实际分布：${sizes.join(',')}`
+  );
+});
+
 /* ── ⑤ 深度综述只合并角度，不独立切分成员 ── */
 
 console.log('\n⑤ 深度综述与角度分区的一致性');

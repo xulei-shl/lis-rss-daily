@@ -240,3 +240,222 @@ function toResult(groups: number[][], items: ClusterItem[], minSize: number): Cl
 
   return { components, noiseIds };
 }
+
+/* ── Ward 层次聚类（主题内二级子课题切分专用） ── */
+
+export interface WardOptions {
+  /** 期望簇数；自然语义边界不存在或高于此值时采用 */
+  targetCount: number;
+  /** 合并两簇时质心余弦低于此值，视为自然语义分界，提前停止 */
+  separationThreshold?: number;
+  /** 最小簇成员数；低于此值的簇会就近并入其他簇 */
+  minSize?: number;
+}
+
+interface WardMergeStep {
+  countBefore: number;
+  cosine: number;
+  nodeA: number;
+  nodeB: number;
+  nodeId: number;
+}
+
+/**
+ * Ward 凝聚层次聚类（方差最小化 / SSE 增量最小）。
+ *
+ * 为什么主题内二次聚类不能用固定阈值平均连接 + 质心相似度贪心合并：
+ * 主题内向量天然高基线（BGE-M3 同主题相似度常集中在 0.55~0.75），
+ * 固定阈值 0.70/0.68 切不出稳定簇，而"合并质心最相近两簇"会被中心大簇
+ * 反复选中，形成黑洞吞并（1 个大簇 + 大量 2 篇残差簇）。
+ *
+ * 这里改为：
+ *   1. 用 Ward 准则（簇间平方距离 × 规模惩罚）从单点凝聚成完整树；
+ *   2. 若某次合并的簇质心余弦低于 separationThreshold，视为主体之间的自然边界，
+ *      记录自然簇数；自然簇数 ≥2 时优先使用（但不超过 targetCount），
+ *      否则退回到 targetCount（避免高基线连续分布退化成单一簇）；
+ *   3. 沿树切出目标簇数；过小簇（< minSize）就近吸收，不丢成员。
+ *
+ * 向量必须已归一化。复杂度 O(n²·dim + n³) 扫描，当前主题规模（百篇级）足够。
+ */
+export function wardClusters(items: ClusterItem[], options: WardOptions): ClusterComponent[] {
+  const n = items.length;
+  if (n === 0) return [];
+  if (n === 1) {
+    return [{ ids: [items[0].id], centroid: centroidOf([items[0].vector]) }];
+  }
+
+  const targetCount = Math.min(Math.max(Math.round(options.targetCount), 1), n);
+  const separationThreshold = options.separationThreshold ?? 0.7;
+  const minSize = Math.max(1, options.minSize ?? 1);
+
+  // 1. 初始平方欧氏距离矩阵：d² = 2 - 2·cos（向量已 L2 归一化）
+  const d2 = new Float64Array(n * n);
+  for (let i = 0; i < n; i += 1) {
+    const vi = items[i].vector;
+    for (let j = i + 1; j < n; j += 1) {
+      const value = Math.max(0, 2 - 2 * dotNormalized(vi, items[j].vector));
+      d2[i * n + j] = value;
+      d2[j * n + i] = value;
+    }
+  }
+
+  const centroids: Float32Array[] = items.map((item) => Float32Array.from(item.vector));
+  const sizes = new Int32Array(n).fill(1);
+  const active = new Uint8Array(n).fill(1);
+  const slotNode = Int32Array.from({ length: n }, (_, index) => index);
+  const children: Array<readonly [number, number] | null> = Array.from(
+    { length: n },
+    () => null
+  );
+  const steps: WardMergeStep[] = [];
+  let activeCount = n;
+
+  for (let stepIndex = 0; stepIndex < n - 1; stepIndex += 1) {
+    let bestA = -1;
+    let bestB = -1;
+    let bestCost = Number.POSITIVE_INFINITY;
+
+    for (let a = 0; a < n; a += 1) {
+      if (!active[a]) continue;
+      const rowOffset = a * n;
+      const sizeA = sizes[a];
+      for (let b = a + 1; b < n; b += 1) {
+        if (!active[b]) continue;
+        const sizeB = sizes[b];
+        // Ward 合并代价 = (|A|·|B| / (|A|+|B|)) · d²(A,B)
+        const cost = ((sizeA * sizeB) / (sizeA + sizeB)) * d2[rowOffset + b];
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestA = a;
+          bestB = b;
+        }
+      }
+    }
+    if (bestA < 0 || bestB < 0) break;
+
+    const sizeA = sizes[bestA];
+    const sizeB = sizes[bestB];
+    const mergedSize = sizeA + sizeB;
+    const cosine = dotNormalized(centroids[bestA], centroids[bestB]);
+    const nodeA = slotNode[bestA];
+    const nodeB = slotNode[bestB];
+    const nodeId = n + stepIndex;
+    children.push([nodeA, nodeB]);
+    steps.push({ countBefore: activeCount, cosine, nodeA, nodeB, nodeId });
+
+    // Lance–Williams 更新 Ward 平方距离：
+    // d²(A∪B, C) = ((|A|+|C|)d²(A,C) + (|B|+|C|)d²(B,C) − |C|d²(A,B)) / (|A|+|B|+|C|)
+    const dAB = d2[bestA * n + bestB];
+    for (let k = 0; k < n; k += 1) {
+      if (!active[k] || k === bestA || k === bestB) continue;
+      const sizeK = sizes[k];
+      const value =
+        ((sizeA + sizeK) * d2[bestA * n + k] +
+          (sizeB + sizeK) * d2[bestB * n + k] -
+          sizeK * dAB) /
+        (mergedSize + sizeK);
+      const clamped = value > 0 ? value : 0;
+      d2[bestA * n + k] = clamped;
+      d2[k * n + bestA] = clamped;
+    }
+
+    // 质心 = 两簇质心的规模加权平均后重新归一化
+    const mergedCentroid = new Float32Array(centroids[bestA].length);
+    for (let d = 0; d < mergedCentroid.length; d += 1) {
+      mergedCentroid[d] =
+        (centroids[bestA][d] * sizeA + centroids[bestB][d] * sizeB) / mergedSize;
+    }
+    let norm = 0;
+    for (let d = 0; d < mergedCentroid.length; d += 1) {
+      norm += mergedCentroid[d] * mergedCentroid[d];
+    }
+    norm = Math.sqrt(norm);
+    if (norm > 0) {
+      for (let d = 0; d < mergedCentroid.length; d += 1) mergedCentroid[d] /= norm;
+    }
+
+    centroids[bestA] = mergedCentroid;
+    sizes[bestA] = mergedSize;
+    sizes[bestB] = 0;
+    active[bestB] = 0;
+    slotNode[bestA] = nodeId;
+    activeCount -= 1;
+  }
+
+  // 2. 确定切分簇数：自然边界优先；连续高基线数据回退到 targetCount
+  let naturalCount = 1;
+  for (const step of steps) {
+    if (step.cosine < separationThreshold) {
+      naturalCount = step.countBefore;
+      break;
+    }
+  }
+  const desiredCount =
+    naturalCount >= 2 ? Math.min(naturalCount, targetCount) : targetCount;
+  const mergeCount = Math.max(0, n - Math.min(desiredCount, n));
+
+  // 3. 沿前 mergeCount 次合并切树
+  const activeNodes = new Set<number>();
+  for (let i = 0; i < n; i += 1) activeNodes.add(i);
+  for (let s = 0; s < mergeCount; s += 1) {
+    const step = steps[s];
+    activeNodes.delete(step.nodeA);
+    activeNodes.delete(step.nodeB);
+    activeNodes.add(step.nodeId);
+  }
+
+  const collectLeaves = (nodeId: number, out: number[]): void => {
+    const child = children[nodeId];
+    if (!child) {
+      out.push(nodeId);
+      return;
+    }
+    collectLeaves(child[0], out);
+    collectLeaves(child[1], out);
+  };
+
+  const clusters = [...activeNodes].map((nodeId) => {
+    const indices: number[] = [];
+    collectLeaves(nodeId, indices);
+    indices.sort((a, b) => a - b);
+    return {
+      indices,
+      centroid: centroidOf(indices.map((index) => items[index].vector)),
+    };
+  });
+
+  // 4. 过小簇就近吸收，避免残差单点/极小簇
+  if (minSize > 1) {
+    while (clusters.length > 1) {
+      const smallIndex = clusters.findIndex((cluster) => cluster.indices.length < minSize);
+      if (smallIndex === -1) break;
+      const small = clusters[smallIndex];
+      let bestIndex = -1;
+      let bestSimilarity = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < clusters.length; i += 1) {
+        if (i === smallIndex) continue;
+        const similarity = dotNormalized(small.centroid, clusters[i].centroid);
+        if (similarity > bestSimilarity) {
+          bestSimilarity = similarity;
+          bestIndex = i;
+        }
+      }
+      if (bestIndex === -1) break;
+      const mergedIndices = [...clusters[bestIndex].indices, ...small.indices].sort(
+        (a, b) => a - b
+      );
+      clusters[bestIndex] = {
+        indices: mergedIndices,
+        centroid: centroidOf(mergedIndices.map((index) => items[index].vector)),
+      };
+      clusters.splice(smallIndex, 1);
+    }
+  }
+
+  const components: ClusterComponent[] = clusters.map((cluster) => ({
+    ids: cluster.indices.map((index) => items[index].id).sort((a, b) => a - b),
+    centroid: cluster.centroid,
+  }));
+  components.sort((a, b) => b.ids.length - a.ids.length || a.ids[0] - b.ids[0]);
+  return components;
+}

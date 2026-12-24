@@ -17,10 +17,10 @@
  * 不是真实学术传承关系，前端必须标注口径。
  */
 
-import { cohesionClusters, type ClusterItem, type ClusterComponent } from './clustering.js';
+import { wardClusters } from './clustering.js';
 import { shortHash } from './hash.js';
 import { sharesAny, type DatePrecision } from './facet.js';
-import { dotNormalized, normalize, centroidOf } from './vector.js';
+import { dotNormalized } from './vector.js';
 
 export interface ChainItem {
   articleId: number;
@@ -112,12 +112,13 @@ export function sortByEventDate(items: ChainItem[]): ChainItem[] {
 }
 
 /**
- * 子主题/分面二次聚类（纯向量平均连接凝聚 + 离散点就近吸收 + 身份平滑继承）。
+ * 子主题/分面二次聚类（Ward 层次聚类 + 自然语义边界 + 身份平滑继承）。
  *
- * 废除旧 groupAngles 中的黑洞吞并逻辑（mergeUntilLimit），改用受控的纯向量凝聚：
- *   1. 簇内纯向量平均连接凝聚（θ ≈ 0.70，目标 K=2~maxSubtopics）；
- *   2. 离散点/极小簇只对比初始质心就近吸收，杜绝滚雪球吞并；
- *   3. 身份平滑继承（基于历史 Jaccard），保证增量跑批时稳定。
+ * 旧实现用固定阈值平均连接 + 质心相似度贪心合并：主题内向量相似度天然高基线，
+ * 会反复把中等簇并入中心大簇，最终形成"1 个巨型簇 + 大量 2 篇残差簇"。
+ * 这里改由 clustering.ts:wardClusters 以 Ward 准则（规模加权的簇间方差增量）
+ * 从单点凝聚并按自然语义边界/目标簇数切树，保证规模受控且成员不丢失。
+ * 身份继承仍基于历史 Jaccard ≥ 0.5，避免周度跑批时 key/label 漂移。
  */
 export function groupSubtopics(
   items: ChainItem[],
@@ -130,17 +131,29 @@ export function groupSubtopics(
   const targetCount = clamp(Math.ceil(items.length / 8), 2, maxCount);
   const minSize = 2; // 最少 2 篇成簇
 
-  // 1. 簇内纯向量平均连接凝聚
-  const { components, noiseIds } = cohesionClusters(
-    items.map((m) => ({ id: m.articleId, vector: m.vector })),
-    subtopicThreshold,
-    { minSize, linkage: 'average', targetCount, cutSimilarityFloor: Math.min(subtopicThreshold, 0.68) }
+  // 1. Ward 凝聚切分：高基线相似度下仍保持规模受控，避免大簇吞并
+  const components = wardClusters(
+    items.map((item) => ({ id: item.articleId, vector: item.vector })),
+    { targetCount, separationThreshold: subtopicThreshold, minSize }
   );
 
-  // 2. 离散点/极小簇就近吸收（寻找最近质心，绝不滚雪球吞并）
-  const subtopics = formBalancedSubtopics(components, noiseIds, items, maxCount, targetCount);
+  const byId = new Map(items.map((item) => [item.articleId, item]));
+  const subtopics: SubtopicGroup[] = components.map((component) => {
+    const members = component.ids
+      .map((id) => byId.get(id))
+      .filter((item): item is ChainItem => Boolean(item));
+    const key = buildAngleKey(members);
+    return {
+      subtopicKey: key,
+      label: null,
+      angleKey: key,
+      angleLabel: null,
+      members: sortByEventDate(members),
+      centroid: component.centroid,
+    };
+  });
 
-  // 3. 身份平滑继承（基于历史 Jaccard 相似度，防止周度跑批时 Key 与 Label 乱漂）
+  // 2. 身份平滑继承（基于历史 Jaccard 相似度，防止周度跑批时 Key 与 Label 乱漂）
   assignStableIdentities(subtopics, options.previous ?? []);
 
   return subtopics.sort(
@@ -151,7 +164,6 @@ export function groupSubtopics(
   );
 }
 
-/** 兼容旧 groupAngles 命名与调用签名 */
 export function groupAngles(
   items: ChainItem[],
   angleThreshold: number,
@@ -505,171 +517,6 @@ function percentile(sorted: number[], ratio: number): number {
 }
 
 /* ── 内部工具 ── */
-
-/**
- * 形成平衡子主题：
- * 1. 纯向量平均连接产生的组件作为初始干净子主题；
- * 2. 离散点/极小簇只对比 initialCentroid 就近吸收，彻底避免滚雪球黑洞；
- * 3. 吸收完成后统一定稿质心；
- * 4. 若簇数仍超过 maxSubtopics，受控合并最相近的两簇。
- */
-function formBalancedSubtopics(
-  components: ClusterComponent[],
-  noiseIds: number[],
-  items: ChainItem[],
-  maxSubtopics: number,
-  targetCount: number
-): SubtopicGroup[] {
-  const byId = new Map(items.map((item) => [item.articleId, item]));
-
-  let activeComponents = components;
-  if (activeComponents.length === 0) {
-    activeComponents = fallbackComponents(items, targetCount);
-    return activeComponents.map((component) => {
-      const members = component.ids
-        .map((id) => byId.get(id))
-        .filter((item): item is ChainItem => Boolean(item));
-      const key = buildAngleKey(members);
-      return {
-        subtopicKey: key,
-        label: null,
-        angleKey: key,
-        angleLabel: null,
-        members: sortByEventDate(members),
-        centroid: component.centroid,
-      };
-    });
-  }
-
-  const buckets: Array<{
-    centroid: Float32Array;
-    initialCentroid: Float32Array;
-    members: ChainItem[];
-  }> = activeComponents.map((component) => {
-    const members = component.ids
-      .map((id) => byId.get(id))
-      .filter((item): item is ChainItem => Boolean(item));
-    return {
-      centroid: component.centroid,
-      initialCentroid: new Float32Array(component.centroid),
-      members,
-    };
-  });
-
-  // 离散点根据初始质心就近吸收，绝不破坏初始簇独立性
-  for (const noiseId of noiseIds) {
-    const item = byId.get(noiseId);
-    if (!item) continue;
-
-    let bestIdx = 0;
-    let bestSim = dotNormalized(item.vector, buckets[0].initialCentroid);
-    for (let i = 1; i < buckets.length; i += 1) {
-      const sim = dotNormalized(item.vector, buckets[i].initialCentroid);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestIdx = i;
-      }
-    }
-    buckets[bestIdx].members.push(item);
-  }
-
-  // 吸收完成后，整体重新计算质心
-  for (const bucket of buckets) {
-    bucket.centroid = centroidOfItems(bucket.members);
-  }
-
-  // 若簇数仍大于上限（maxSubtopics），受控合并最相近的两簇
-  while (buckets.length > maxSubtopics) {
-    let bestA = 0;
-    let bestB = 1;
-    let bestSim = Number.NEGATIVE_INFINITY;
-
-    for (let i = 0; i < buckets.length; i += 1) {
-      for (let j = i + 1; j < buckets.length; j += 1) {
-        const sim = dotNormalized(buckets[i].centroid, buckets[j].centroid);
-        if (sim > bestSim) {
-          bestSim = sim;
-          bestA = i;
-          bestB = j;
-        }
-      }
-    }
-    buckets[bestA].members.push(...buckets[bestB].members);
-    buckets[bestA].centroid = centroidOfItems(buckets[bestA].members);
-    buckets.splice(bestB, 1);
-  }
-
-  return buckets.map((bucket) => {
-    const key = buildAngleKey(bucket.members);
-    return {
-      subtopicKey: key,
-      label: null,
-      angleKey: key,
-      angleLabel: null,
-      members: sortByEventDate(bucket.members),
-      centroid: bucket.centroid,
-    };
-  });
-}
-
-function fallbackComponents(items: ChainItem[], targetCount: number): ClusterComponent[] {
-  if (items.length <= 1) {
-    return [{ ids: items.map((it) => it.articleId), centroid: items[0]?.vector ?? new Float32Array(0) }];
-  }
-  const count = clamp(targetCount, 2, items.length);
-  const seeds: number[] = [0];
-  while (seeds.length < count) {
-    let farthestIdx = -1;
-    let minMaxSim = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < items.length; i += 1) {
-      if (seeds.includes(i)) continue;
-      let maxSimToSeeds = Number.NEGATIVE_INFINITY;
-      for (const s of seeds) {
-        const sim = dotNormalized(items[i].vector, items[s].vector);
-        if (sim > maxSimToSeeds) maxSimToSeeds = sim;
-      }
-      if (maxSimToSeeds < minMaxSim) {
-        minMaxSim = maxSimToSeeds;
-        farthestIdx = i;
-      }
-    }
-    if (farthestIdx >= 0) seeds.push(farthestIdx);
-    else break;
-  }
-  const buckets: Array<{ ids: number[]; vectors: Float32Array[] }> = seeds.map((s) => ({
-    ids: [items[s].articleId],
-    vectors: [items[s].vector],
-  }));
-  for (let i = 0; i < items.length; i += 1) {
-    if (seeds.includes(i)) continue;
-    let bestSeed = 0;
-    let bestSim = dotNormalized(items[i].vector, items[seeds[0]].vector);
-    for (let s = 1; s < seeds.length; s += 1) {
-      const sim = dotNormalized(items[i].vector, items[seeds[s]].vector);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestSeed = s;
-      }
-    }
-    buckets[bestSeed].ids.push(items[i].articleId);
-    buckets[bestSeed].vectors.push(items[i].vector);
-  }
-  return buckets.map((b) => ({
-    ids: b.ids,
-    centroid: centroidOf(b.vectors),
-  }));
-}
-
-function centroidOfItems(items: ChainItem[]): Float32Array {
-  if (items.length === 0) return new Float32Array(0);
-  const dim = items[0].vector.length;
-  const sum = new Float32Array(dim);
-  for (const item of items) {
-    for (let i = 0; i < dim; i += 1) sum[i] += item.vector[i];
-  }
-  for (let i = 0; i < dim; i += 1) sum[i] /= items.length;
-  return normalize(sum);
-}
 
 /**
  * 角度稳定键：由成员高频方法/对象词生成，与 LLM 命名解耦。
