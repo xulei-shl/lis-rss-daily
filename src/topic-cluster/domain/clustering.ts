@@ -244,8 +244,13 @@ function toResult(groups: number[][], items: ClusterItem[], minSize: number): Cl
 /* ── Ward 层次聚类（主题内二级子课题切分专用） ── */
 
 export interface WardOptions {
-  /** 期望簇数；自然语义边界不存在或高于此值时采用 */
+  /** 无自然语义边界时的基线簇数（高基线连续分布兜底） */
   targetCount: number;
+  /**
+   * 自然语义边界可上调到的上限；默认等于 targetCount（保持旧行为）。
+   * 自适应模式下由成员规模预算传入，允许真实语义分界切出比基线更多的子主题。
+   */
+  maxCount?: number;
   /** 合并两簇时质心余弦低于此值，视为自然语义分界，提前停止 */
   separationThreshold?: number;
   /** 最小簇成员数；低于此值的簇会就近并入其他簇 */
@@ -271,7 +276,7 @@ interface WardMergeStep {
  * 这里改为：
  *   1. 用 Ward 准则（簇间平方距离 × 规模惩罚）从单点凝聚成完整树；
  *   2. 若某次合并的簇质心余弦低于 separationThreshold，视为主体之间的自然边界，
- *      记录自然簇数；自然簇数 ≥2 时优先使用（但不超过 targetCount），
+ *      记录自然簇数；自然簇数 ≥2 时优先使用（不超过 maxCount，默认=targetCount），
  *      否则退回到 targetCount（避免高基线连续分布退化成单一簇）；
  *   3. 沿树切出目标簇数；过小簇（< minSize）就近吸收，不丢成员。
  *
@@ -390,8 +395,13 @@ export function wardClusters(items: ClusterItem[], options: WardOptions): Cluste
       break;
     }
   }
+  const maxAllowed = Math.min(
+    Math.max(Math.round(options.maxCount ?? options.targetCount), 1),
+    n
+  );
+  const boundedTarget = Math.min(Math.max(Math.round(targetCount), 1), maxAllowed);
   const desiredCount =
-    naturalCount >= 2 ? Math.min(naturalCount, targetCount) : targetCount;
+    naturalCount >= 2 ? Math.min(naturalCount, maxAllowed) : boundedTarget;
   const mergeCount = Math.max(0, n - Math.min(desiredCount, n));
 
   // 3. 沿前 mergeCount 次合并切树

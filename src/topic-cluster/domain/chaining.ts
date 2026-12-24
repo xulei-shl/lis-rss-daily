@@ -21,6 +21,7 @@ import { wardClusters } from './clustering.js';
 import { shortHash } from './hash.js';
 import { sharesAny, type DatePrecision } from './facet.js';
 import { dotNormalized } from './vector.js';
+import { CLUSTER_LIMITS } from '../config.js';
 
 export interface ChainItem {
   articleId: number;
@@ -85,12 +86,56 @@ export interface Thread {
 }
 
 export interface SubtopicOptions {
-  /** K_target 上限（默认 8） */
+  /**
+   * 显式固定上限（兼容旧调用/校准/测试）：传入后沿用旧的固定上限语义，
+   * 不启用自适应预算。
+   */
   maxSubtopics?: number;
   /** 兼容旧参数 maxAngleCount */
   maxAngleCount?: number;
+  /** 自适应硬熔断覆盖（默认 CLUSTER_LIMITS.maxSubtopicsHardCap） */
+  hardMax?: number;
+  /** 自适应规模预算平均成员数覆盖（默认 CLUSTER_LIMITS.subtopicAdaptiveMinAvgSize） */
+  minAvgSize?: number;
   /** 旧脉络身份；为空表示首次构建 */
   previous?: SubtopicIdentity[];
+}
+
+export interface SubtopicBudget {
+  /** 无自然语义边界时的基线簇数 */
+  baselineCount: number;
+  /** 自然语义边界可上调到的最大簇数（成员规模预算） */
+  maxCount: number;
+  adaptive: boolean;
+}
+
+/**
+ * 子主题数量预算（纯函数）：
+ *   - 显式传入 maxSubtopics/maxAngleCount：沿用固定上限语义（旧行为）；
+ *   - 自适应模式：规模上限 = clamp(ceil(成员数 / 4), 2, 硬熔断 20)，
+ *     基线簇数 = clamp(round(sqrt(成员数)), 2, 规模上限)。
+ * 这样小主题不会切碎，大主题随成员规模平滑扩容；若 Ward 树检测到更清晰的
+ * 自然语义边界，可在 [2, 规模上限] 内上调或下调实际簇数。
+ */
+export function resolveSubtopicBudget(
+  memberCount: number,
+  options: Pick<SubtopicOptions, 'maxSubtopics' | 'maxAngleCount' | 'hardMax' | 'minAvgSize'> = {}
+): SubtopicBudget {
+  if (memberCount <= 0) return { baselineCount: 0, maxCount: 0, adaptive: false };
+  const explicit = options.maxSubtopics ?? options.maxAngleCount;
+  if (explicit !== undefined) {
+    const max = Math.max(1, Math.floor(explicit));
+    const count = clamp(Math.ceil(memberCount / 8), 2, max);
+    return { baselineCount: count, maxCount: count, adaptive: false };
+  }
+  const hardMax = Math.max(2, Math.floor(options.hardMax ?? CLUSTER_LIMITS.maxSubtopicsHardCap));
+  const minAvgSize = Math.max(
+    2,
+    Math.floor(options.minAvgSize ?? CLUSTER_LIMITS.subtopicAdaptiveMinAvgSize)
+  );
+  const maxCount = clamp(Math.ceil(memberCount / minAvgSize), 2, hardMax);
+  const baselineCount = clamp(Math.round(Math.sqrt(memberCount)), 2, maxCount);
+  return { baselineCount, maxCount, adaptive: true };
 }
 
 export type AngleOptions = SubtopicOptions;
@@ -127,14 +172,18 @@ export function groupSubtopics(
 ): SubtopicGroup[] {
   if (items.length === 0) return [];
 
-  const maxCount = options.maxSubtopics ?? options.maxAngleCount ?? 8;
-  const targetCount = clamp(Math.ceil(items.length / 8), 2, maxCount);
+  const budget = resolveSubtopicBudget(items.length, options);
   const minSize = 2; // 最少 2 篇成簇
 
-  // 1. Ward 凝聚切分：高基线相似度下仍保持规模受控，避免大簇吞并
+  // 1. Ward 凝聚切分：无自然边界时用规模基线，有自然语义边界时在规模预算内自适应。
   const components = wardClusters(
     items.map((item) => ({ id: item.articleId, vector: item.vector })),
-    { targetCount, separationThreshold: subtopicThreshold, minSize }
+    {
+      targetCount: budget.baselineCount,
+      maxCount: budget.maxCount,
+      separationThreshold: subtopicThreshold,
+      minSize,
+    }
   );
 
   const byId = new Map(items.map((item) => [item.articleId, item]));

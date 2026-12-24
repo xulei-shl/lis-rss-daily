@@ -44,7 +44,9 @@ export function partitionParamsHash(): string {
     JSON.stringify({
       algo: SUBTOPIC_ALGO_VERSION,
       threshold: CLUSTER_CONFIG.subtopicThreshold,
-      maxSubtopics: CLUSTER_LIMITS.maxSubtopics,
+      maxSubtopicsHardCap: CLUSTER_LIMITS.maxSubtopicsHardCap,
+      subtopicAdaptiveMinAvgSize: CLUSTER_LIMITS.subtopicAdaptiveMinAvgSize,
+      budgetFormula: 'sqrt-baseline+natural-boundary',
       facetContract: CLUSTER_CONFIG.facetContractVersion,
     }),
     12
@@ -450,9 +452,7 @@ export async function repartitionTopicWeekly(
         topicKeywords: parseKeywords(topic.keywords),
         subtopicsJson,
       });
-      const applied = applyTaxonomyJudge(ruleSubtopics, judged.actions, domainMembers, {
-        maxSubtopics: CLUSTER_LIMITS.maxSubtopics,
-      });
+      const applied = applyTaxonomyJudge(ruleSubtopics, judged.actions, domainMembers);
       assertSubtopicCoverage(applied, members.map((member) => member.articleId));
       finalSubtopics = applied;
       judgeStatus = 'ok';

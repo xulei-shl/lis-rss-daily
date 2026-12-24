@@ -15,6 +15,7 @@ import {
   type SubtopicMember,
   type SubtopicRecord,
 } from '../src/topic-cluster/domain/subtopics.js';
+import { resolveSubtopicBudget } from '../src/topic-cluster/domain/chaining.js';
 import { buildReviewGroupsFromSubtopics } from '../src/topic-cluster/service/review-builder.js';
 import type { TopicMemberView } from '../src/topic-cluster/service/member-view.js';
 
@@ -99,6 +100,55 @@ check('previous 身份平滑：成员不变时复用 key 与标签', () => {
     first.map((item) => item.subtopicKey).sort()
   );
   assert.ok(second.every((item) => item.label.startsWith('保留-')));
+});
+
+console.log('\n①.5 自适应子主题预算（成员规模 + 自然语义边界）');
+check('规模预算随成员数平滑增长，硬熔断仅防失控', () => {
+  const b4 = resolveSubtopicBudget(4);
+  const b24 = resolveSubtopicBudget(24);
+  const b80 = resolveSubtopicBudget(80);
+  const b156 = resolveSubtopicBudget(156);
+  assert.deepEqual({ b: b4.baselineCount, m: b4.maxCount }, { b: 2, m: 2 });
+  assert.deepEqual({ b: b24.baselineCount, m: b24.maxCount }, { b: 5, m: 6 });
+  assert.deepEqual({ b: b80.baselineCount, m: b80.maxCount }, { b: 9, m: 20 });
+  assert.deepEqual({ b: b156.baselineCount, m: b156.maxCount }, { b: 12, m: 20 });
+  assert.equal(b156.adaptive, true);
+  const explicit = resolveSubtopicBudget(156, { maxSubtopics: 8 });
+  assert.deepEqual(explicit, { baselineCount: 8, maxCount: 8, adaptive: false });
+});
+
+function basisMember(articleId: number, cluster: number, dim = 12): SubtopicMember {
+  const vector = new Float32Array(dim);
+  vector[cluster] = 1;
+  return { ...makeMember(articleId, 0), vector };
+}
+
+check('自然语义边界可在规模预算内突破旧固定上限 10（156 篇 12 个正交簇）', () => {
+  const members: SubtopicMember[] = [];
+  for (let cluster = 0; cluster < 12; cluster += 1) {
+    for (let i = 0; i < 13; i += 1) {
+      members.push(basisMember(cluster * 13 + i + 1, cluster));
+    }
+  }
+  const adaptive = buildRuleSubtopics(members);
+  assert.equal(adaptive.length, 12, '自然边界应保留 12 个清晰子主题，而不是被硬截断为 10');
+  assertSubtopicCoverage(adaptive, members.map((m) => m.articleId));
+  // 显式传入旧上限时保持兼容：仍限制在 8
+  const legacy = buildRuleSubtopics(members, [], { maxSubtopics: 8 });
+  assert.equal(legacy.length, 8);
+  assertSubtopicCoverage(legacy, members.map((m) => m.articleId));
+});
+
+check('极小主题受规模上限约束，不会切出超过规模预算的细碎簇', () => {
+  const members = [
+    basisMember(1, 0, 4),
+    basisMember(2, 1, 4),
+    basisMember(3, 2, 4),
+    basisMember(4, 3, 4),
+  ];
+  const subtopics = buildRuleSubtopics(members);
+  assert.equal(subtopics.length, 2);
+  assertSubtopicCoverage(subtopics, [1, 2, 3, 4]);
 });
 
 console.log('\n② 日度增量同步（只归入/迁出，不重切）');

@@ -102,8 +102,13 @@ export type AnalysisStatus = 'ok' | 'partial' | 'insufficient_data' | 'failed';
 export const CLUSTER_LIMITS = Object.freeze({
   /** 兼容旧脉络接口：单主题最多角度数 */
   maxAngleCount: 10,
-  /** 权威子主题上限（综述/脉络/空白全模块统一口径） */
-  maxSubtopics: 10,
+  /**
+   * 自适应子主题上限的硬熔断（仅防成本/UI 失控，不再是日常工作上限）：
+   * 实际上限由成员规模动态计算，并允许自然语义边界在预算内上调。
+   */
+  maxSubtopicsHardCap: 20,
+  /** 自适应规模预算的平均成员数下限：maxCount = ceil(成员数 / minAvgSize) */
+  subtopicAdaptiveMinAvgSize: 4,
   /** 分类判官每个子主题提供的代表文献证据数 */
   taxonomyJudgeReps: 6,
   /** 周度重切单轮最多处理主题数 */
@@ -146,8 +151,6 @@ export const CLUSTER_LIMITS = Object.freeze({
   reviewClusterThreshold: 0.7,
   /** 深度综述：语义子课题的最小成员数（最少 2 篇成簇并支持综述） */
   reviewMinMembers: 2,
-  /** 深度综述：兼容旧接口的子簇上限（与 maxSubtopics 统一） */
-  reviewMaxGroups: 10,
   /** 深度综述：每篇综述最多携带的证据文献数 */
   reviewEvidenceCap: 18,
   /** 子主题独立空白分析：每个子主题最多产出的研究空白条数 */

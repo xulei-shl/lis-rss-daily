@@ -8,10 +8,17 @@
  *   - 所有函数确定性、可单测，仓储与 LLM 调用在 service 层。
  */
 
-import { deriveAngleLabel, groupSubtopics, type ChainItem, type SubtopicIdentity } from './chaining.js';
+import {
+  deriveAngleLabel,
+  groupSubtopics,
+  resolveSubtopicBudget,
+  type ChainItem,
+  type SubtopicIdentity,
+  type SubtopicOptions,
+} from './chaining.js';
 import { shortHash } from './hash.js';
 import { centroidOf, dotNormalized } from './vector.js';
-import { CLUSTER_CONFIG, CLUSTER_LIMITS } from '../config.js';
+import { CLUSTER_CONFIG } from '../config.js';
 import { ClusterSchemaError } from '../llm/schema.js';
 
 export const RESIDUAL_SUBTOPIC_KEY = 'st-residual';
@@ -192,11 +199,9 @@ export function buildRuleSubtopics(
   }));
 
   const threshold = options.threshold ?? CLUSTER_CONFIG.subtopicThreshold;
-  const maxSubtopics = options.maxSubtopics ?? CLUSTER_LIMITS.maxSubtopics;
-  const groups = groupSubtopics(members.map(toChainItem), threshold, {
-    maxSubtopics,
-    previous: previousIdentities,
-  });
+  const groupOptions: SubtopicOptions = { previous: previousIdentities };
+  if (options.maxSubtopics !== undefined) groupOptions.maxSubtopics = options.maxSubtopics;
+  const groups = groupSubtopics(members.map(toChainItem), threshold, groupOptions);
 
   const raw = groups.map((group, index) => {
     const groupMembers = group.members
@@ -612,7 +617,7 @@ export function applyTaxonomyJudge(
     });
   }
 
-  const maxSubtopics = options.maxSubtopics ?? CLUSTER_LIMITS.maxSubtopics;
+  const maxSubtopics = options.maxSubtopics ?? resolveSubtopicBudget(members.length).maxCount;
   const nonResidualCount = raw.filter((item) => !item.isResidual).length;
   if (nonResidualCount > maxSubtopics) {
     throw new ClusterSchemaError(

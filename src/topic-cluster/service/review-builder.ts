@@ -11,7 +11,7 @@
  */
 
 import { CLUSTER_CONFIG, CLUSTER_LIMITS } from '../config.js';
-import { groupSubtopics, type ChainItem } from '../domain/chaining.js';
+import { groupSubtopics, resolveSubtopicBudget, type ChainItem } from '../domain/chaining.js';
 import { shortHash } from '../domain/hash.js';
 import { dotNormalized } from '../domain/vector.js';
 import type { SubtopicMemberFacetInput } from '../llm/subtopic-gaps.js';
@@ -124,7 +124,7 @@ export function buildReviewGroupsFromSubtopics(
 
   return partitions
     .sort((a, b) => b.memberIds.length - a.memberIds.length || a.key.localeCompare(b.key))
-    .slice(0, CLUSTER_LIMITS.maxSubtopics)
+    .slice(0, resolveSubtopicBudget(members.length).maxCount)
     .map((partition) =>
       buildGroup(partition, briefs, {
         ...options,
@@ -141,11 +141,7 @@ export function partitionReviewGroups(members: TopicMemberView[]): SubtopicParti
   if (members.length < CLUSTER_LIMITS.reviewMinMembers) return [];
 
   // 1:1 严格对齐主题内二级聚类划分出的子课题分面
-  const subtopics = groupSubtopics(
-    members.map(toChainItem),
-    CLUSTER_CONFIG.subtopicThreshold,
-    { maxSubtopics: CLUSTER_LIMITS.maxSubtopics }
-  );
+  const subtopics = groupSubtopics(members.map(toChainItem), CLUSTER_CONFIG.subtopicThreshold);
 
   const memberMap = new Map(members.map((member) => [member.articleId, member]));
   const partitions: SubtopicPartition[] = [];
@@ -169,7 +165,7 @@ export function partitionReviewGroups(members: TopicMemberView[]): SubtopicParti
 
   return partitions
     .sort((a, b) => b.memberIds.length - a.memberIds.length || a.key.localeCompare(b.key))
-    .slice(0, CLUSTER_LIMITS.maxSubtopics);
+    .slice(0, resolveSubtopicBudget(members.length).maxCount);
 }
 
 /**
