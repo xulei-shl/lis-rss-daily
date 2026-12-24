@@ -30,6 +30,9 @@ export function renderHeader(detail) {
     ? escapeHtml(formatMonth(detail.firstEventDate)) + ' ~ ' + escapeHtml(formatMonth(detail.lastEventDate))
     : '时间跨度未知';
 
+  const reviewsCount = (detail.reviews || []).length;
+  const gapsCount = (detail.gaps || []).length;
+
   const badgeHtml = badges.length
     ? badges.map(([cls, label]) => '<span class="cluster-badge ' + cls + '">' + escapeHtml(label) + '</span>').join(' ')
     : '';
@@ -81,6 +84,14 @@ export function renderHeader(detail) {
         '<span class="cluster-meta-pill" title="文献涵盖时间段">' + escapeHtml(range) + '</span>' +
         '<span class="cluster-meta-dot" aria-hidden="true">·</span>' +
         '<span class="cluster-meta-pill" title="研究脉络数">' + (detail.angles || []).length + ' 条脉络</span>' +
+        (reviewsCount > 0
+          ? '<span class="cluster-meta-dot" aria-hidden="true">·</span>' +
+            '<span class="cluster-meta-pill" title="子群深度综述数"><strong>' + reviewsCount + '</strong> 个子课题综述</span>'
+          : '') +
+        (gapsCount > 0
+          ? '<span class="cluster-meta-dot" aria-hidden="true">·</span>' +
+            '<span class="cluster-meta-pill" title="研究空白数"><strong>' + gapsCount + '</strong> 条研究空白</span>'
+          : '') +
         '<span class="cluster-meta-dot" aria-hidden="true">·</span>' +
         '<span class="cluster-meta-pill cluster-meta-time" title="分析最近更新时间">' +
           '更新于 ' + escapeHtml(formatDateTime(detail.updatedAt)) +

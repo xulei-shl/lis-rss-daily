@@ -16,6 +16,7 @@ export function buildSynthesisToc(detail) {
   const tier = getTopicEntryTier(detail);
   const summaryMeta = tier === 'insufficient' ? '样本不足' : tier === 'concise' ? '简版' : '';
 
+  // 目录顺序与页面实际渲染顺序一致：renderSummary（导读 → 共识分歧 → 概念索引）→ renderReviews → renderInsights
   groups.push({
     title: '导读',
     count: null,
@@ -28,34 +29,6 @@ export function buildSynthesisToc(detail) {
       }
     ]
   });
-
-  const reviews = detail.reviews || [];
-  if (reviews.length > 0) {
-    groups.push({
-      title: '子群深度综述',
-      count: reviews.length,
-      items: reviews.map((review, idx) => ({
-        id: 'cluster-review-' + (idx + 1),
-        label: review.title || '子群综述 #' + (idx + 1),
-        meta: typeof review.memberCount === 'number' ? review.memberCount + ' 篇' : '',
-        indexLabel: String(idx + 1).padStart(2, '0')
-      }))
-    });
-  }
-
-  const insights = detail.insights || [];
-  if (insights.length > 0) {
-    groups.push({
-      title: '主题多维研判',
-      count: insights.length,
-      items: insights.map((report, idx) => ({
-        id: 'cluster-insight-' + (idx + 1),
-        label: report.title || '多维研判 #' + (idx + 1),
-        meta: report.version ? 'v' + report.version : '',
-        indexLabel: String(idx + 1).padStart(2, '0')
-      }))
-    });
-  }
 
   const consensusCount = analysis && Array.isArray(analysis.consensus) ? analysis.consensus.length : 0;
   const controversyCount = analysis && Array.isArray(analysis.controversies) ? analysis.controversies.length : 0;
@@ -96,6 +69,34 @@ export function buildSynthesisToc(detail) {
           indexLabel: ''
         }
       ]
+    });
+  }
+
+  const reviews = detail.reviews || [];
+  if (reviews.length > 0) {
+    groups.push({
+      title: '子群深度综述',
+      count: reviews.length,
+      items: reviews.map((review, idx) => ({
+        id: 'cluster-review-' + (idx + 1),
+        label: review.title || '子群综述 #' + (idx + 1),
+        meta: typeof review.memberCount === 'number' ? review.memberCount + ' 篇' : '',
+        indexLabel: String(idx + 1).padStart(2, '0')
+      }))
+    });
+  }
+
+  const insights = detail.insights || [];
+  if (insights.length > 0) {
+    groups.push({
+      title: '主题多维研判',
+      count: insights.length,
+      items: insights.map((report, idx) => ({
+        id: 'cluster-insight-' + (idx + 1),
+        label: report.title || '多维研判 #' + (idx + 1),
+        meta: report.version ? 'v' + report.version : '',
+        indexLabel: String(idx + 1).padStart(2, '0')
+      }))
     });
   }
 

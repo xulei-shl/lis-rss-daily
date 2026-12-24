@@ -101,12 +101,16 @@ async function main(): Promise<void> {
     summarizeClusterUiEvents,
     isClusterUiEventName,
   } = await import('../src/topic-cluster/repo/ui-events.js');
+  const headerPath = '../src/public/js/cluster-detail/header.js';
   const tabSynthesisPath = '../src/public/js/cluster-detail/tab-synthesis.js';
   const tocPath = '../src/public/js/cluster-detail/toc.js';
   const rendererPath = '../src/topic-cluster/document-renderer.js';
   const { renderSummary, renderConsensusDualView } = (await import(tabSynthesisPath)) as {
     renderSummary: (detail: unknown, articleIndex?: Record<number, unknown>) => string;
     renderConsensusDualView: (detail: unknown, articleIndex?: Record<number, unknown>) => string;
+  };
+  const { renderHeader } = (await import(headerPath)) as {
+    renderHeader: (detail: unknown) => string;
   };
   const { buildSynthesisToc } = (await import(tocPath)) as {
     buildSynthesisToc: (detail: unknown) => any;
@@ -495,6 +499,20 @@ async function main(): Promise<void> {
     });
 
     // ── 渲染断言 ──
+    await check('顶部合并速览事实：文献/时间/综述/空白只在顶部展示一次', () => {
+      const headerHtml = renderHeader(full);
+      assert.ok(headerHtml.includes('<strong>10</strong> 篇文献'));
+      assert.ok(headerHtml.includes('2024-01 ~ 2026-12'));
+      assert.ok(headerHtml.includes('<strong>1</strong> 个子课题综述'));
+      assert.ok(headerHtml.includes('<strong>2</strong> 条研究空白'));
+      assert.equal((headerHtml.match(/条研究空白/g) || []).length, 1);
+      const summaryHtml = renderSummary(full, {});
+      assert.ok(!summaryHtml.includes('cluster-entry-facts'));
+      assert.ok(!summaryHtml.includes('已关联'));
+      assert.ok(!summaryHtml.includes('2024-01 ~ 2026-12'));
+      assert.ok(!summaryHtml.includes('个子课题综述'));
+    });
+
     await check('完整入口：3 区块、共识唯一展示处、导语优先 entryLead', () => {
       const html = renderSummary(full, {});
       assert.ok(html.includes('data-entry-tier="full"'));
@@ -502,14 +520,17 @@ async function main(): Promise<void> {
       assert.ok(html.includes('cluster-entry-lead-block'));
       assert.ok(html.includes('cluster-consensus-section'));
       assert.ok(html.includes('cluster-concept-index'));
-      assert.ok(html.includes('已关联'));
-      assert.ok(html.includes('2</strong> 条研究空白'));
+      assert.ok(!html.includes('已关联'), '文献数与时间跨度只在顶部展示，不在导读重复');
+      assert.ok(!html.includes('cluster-entry-facts'), '导读不再重复顶部速览事实行');
+      assert.ok(!html.includes('2</strong> 条研究空白'));
       assert.ok(html.includes('先读 3 篇'));
       assert.ok(html.includes('href="/articles/101"'));
       assert.ok(html.includes('href="/articles/102"'));
       assert.ok(html.includes('href="/articles/103"'));
-      assert.ok(html.includes('查看全部研究空白 → Tab 3'));
-      assert.ok(html.includes('查看全部关联主题 → Tab 3'));
+      assert.ok(!html.includes('cluster-entry-anchors'), '导读不再重复导航跳转链接');
+      assert.ok(!html.includes('查看子群深度综述 ↓'));
+      assert.ok(!html.includes('查看全部研究空白 → Tab 3'));
+      assert.ok(!html.includes('查看全部关联主题 → Tab 3'));
       assert.ok(html.includes('暂未探测到显著的条件性争论'));
       assert.ok(html.includes('学术共识与边界分歧'));
       assert.ok(html.includes('研究历史分期'));
@@ -568,7 +589,9 @@ async function main(): Promise<void> {
       assert.ok(html.includes('data-entry-tier="concise"'));
       assert.ok(html.includes('简版事实卡'));
       assert.ok(html.includes('简版事实主题'));
-      assert.ok(html.includes('7</strong> 篇'));
+      assert.ok(html.includes('该主题当前关联 7 篇文献'));
+      assert.ok(!html.includes('cluster-entry-facts'));
+      assert.ok(renderHeader(concise).includes('<strong>7</strong> 篇文献'));
       assert.ok(!html.includes('简版主题不应输出的结论文本'));
       assert.ok(html.includes('简版已有共识'));
       assert.ok(html.includes('href="/articles/401"'));
@@ -635,6 +658,11 @@ async function main(): Promise<void> {
       assert.ok(ids.includes('cluster-summary-dossier'));
       assert.ok(ids.includes('cluster-consensus-section'));
       assert.ok(ids.includes('cluster-concept-index'));
+      const domHtml = renderClusterDocumentHtml(full, { version: '1.0', generatedAtLabel: '2026-12-24 12:00' });
+      const domIds = Array.from(
+        domHtml.matchAll(/id="([^"]+)" data-toc-target="true" data-toc-panel="synthesis"/g)
+      ).map((m) => m[1]);
+      assert.deepEqual(ids, domIds, '目录顺序必须与页面实际章节顺序一致');
       const conciseToc = buildSynthesisToc(concise);
       const conciseIds = conciseToc
         ? conciseToc.groups.flatMap((group: any) => group.items.map((item: any) => item.id))

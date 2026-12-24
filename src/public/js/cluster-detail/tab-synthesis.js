@@ -6,7 +6,6 @@
 import {
   escapeHtml,
   formatDateTime,
-  formatMonth,
   formatDate,
   renderInlineNoticeChip,
   countInsufficientReviewSections,
@@ -170,24 +169,6 @@ export function renderConsensusDualView(detail, articleIndex = {}) {
   );
 }
 
-function renderEntryFacts(detail) {
-  const linked = Number(detail.linkedCount || 0);
-  const reviews = detail.reviews || [];
-  const gapsCount = (detail.gaps || []).length;
-  const hasRange = Boolean(detail.firstEventDate || detail.lastEventDate);
-  const range = hasRange
-    ? escapeHtml(formatMonth(detail.firstEventDate)) + ' ~ ' + escapeHtml(formatMonth(detail.lastEventDate))
-    : '时间跨度未知';
-  return (
-    '<div class="cluster-entry-facts" aria-label="速览事实">' +
-      '<span class="cluster-entry-fact">已关联 <strong class="tabular-num">' + linked + '</strong> 篇</span>' +
-      '<span class="cluster-entry-fact">时间跨度 ' + range + '</span>' +
-      '<span class="cluster-entry-fact"><strong class="tabular-num">' + reviews.length + '</strong> 个子课题综述</span>' +
-      '<span class="cluster-entry-fact"><strong class="tabular-num">' + gapsCount + '</strong> 条研究空白</span>' +
-    '</div>'
-  );
-}
-
 function pickReadFirstArticleIds(detail) {
   const ids = [];
   const push = (value) => {
@@ -272,26 +253,11 @@ function renderEntryLead(detail, articleIndex) {
         .join(' ') +
       '</div>'
     : '';
-  const reviews = detail.reviews || [];
-  const anchors = [];
-  if (reviews.length > 0) {
-    anchors.push(
-      '<a class="cluster-entry-anchor" href="#clusterReviewsSection" data-entry-event="entry_anchor_click" data-target="reviews">查看子群深度综述 ↓</a>'
-    );
-  }
-  anchors.push(
-    '<a class="cluster-entry-anchor" href="#matrix" data-entry-event="entry_anchor_click" data-target="gaps">查看全部研究空白 → Tab 3</a>'
-  );
-  anchors.push(
-    '<a class="cluster-entry-anchor" href="#matrix" data-entry-event="entry_anchor_click" data-target="adjacent">查看全部关联主题 → Tab 3</a>'
-  );
   return (
     '<div class="cluster-entry-lead-block">' +
       (leadText ? '<div class="cluster-overview-prose">' + escapeHtml(leadText) + '</div>' : '') +
       renderEntryHistory(analysis, articleIndex) +
-      renderEntryFacts(detail) +
       readFirst +
-      '<div class="cluster-entry-anchors">' + anchors.join('') + '</div>' +
     '</div>'
   );
 }
@@ -314,7 +280,6 @@ function renderConciseFactCard(detail, articleIndex) {
         '<h3 class="cluster-entry-concise-name">' + escapeHtml(detail.name || '') + '</h3>' +
       '</div>' +
       (keywords ? '<div class="cluster-entry-keywords">' + keywords + '</div>' : '') +
-      renderEntryFacts(detail) +
       historyHtml +
       latestReview +
       '<p class="cluster-entry-hint">该主题当前关联 ' + Number(detail.linkedCount || 0) + ' 篇文献（完整入口门槛为 ' + ENTRY_FULL_MIN_ARTICLES + ' 篇），仅展示事实信息与已有证据条目，不生成新的主题导语结论。</p>' +
@@ -328,7 +293,6 @@ function renderInsufficientCard(detail) {
     '<div class="cluster-entry-insufficient" data-entry-tier="insufficient">' +
       '<div class="cluster-entry-insufficient-title">样本不足，暂不生成主题综述</div>' +
       '<p class="cluster-entry-insufficient-text">当前 ' + linked + ' 篇，低于分析阈值 ' + ENTRY_ANALYSIS_MIN_ARTICLES + ' 篇。系统保留下方子群综述、研究空白等已有模块，待文献积累达到阈值后再生成主题导读。</p>' +
-      renderEntryFacts(detail) +
     '</div>'
   );
 }

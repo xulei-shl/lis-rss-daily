@@ -534,28 +534,6 @@
   overflow-wrap: anywhere;
 }
 
-.cluster-entry-facts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  margin: 2px 0 10px;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  line-height: 1.6;
-}
-
-.cluster-entry-fact {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.cluster-entry-fact strong {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
 .cluster-entry-readfirst {
   display: flex;
   flex-wrap: wrap;
@@ -569,27 +547,6 @@
 .cluster-entry-readfirst-label {
   font-weight: 600;
   color: var(--text-primary);
-}
-
-.cluster-entry-anchors {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
-  font-size: var(--text-xs);
-}
-
-.cluster-entry-anchor {
-  color: var(--cluster-blue);
-  text-decoration: none;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.cluster-entry-anchor:hover {
-  text-decoration: underline;
 }
 
 .cluster-entry-consensus {
@@ -974,15 +931,6 @@
 }
 
 @media (max-width: 480px) {
-  .cluster-entry-facts,
-  .cluster-entry-anchors {
-    gap: 4px 10px;
-  }
-
-  .cluster-entry-anchor {
-    white-space: normal;
-  }
-
   .cluster-concept-count,
   .cluster-relation-count {
     margin-left: 0;
