@@ -20,6 +20,7 @@
     "cluster:calibrate": "tsx scripts/cluster-calibrate.ts",
     "cluster:validate": "tsx scripts/cluster-validate.ts",
     "test:topic-cluster": "tsx scripts/test-topic-cluster-domain.ts",
+    "test:subtopics": "tsx scripts/test-subtopics.ts",
     "test:topic-remap": "tsx scripts/test-topic-remap.ts",
     "test:analysis-payload": "tsx scripts/test-analysis-payload.ts",
     "test:gap-pipeline": "tsx scripts/test-gap-pipeline.ts",

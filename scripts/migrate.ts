@@ -1327,6 +1327,35 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
 	    continue;
 	  }
 
+	  // ============================================================
+	  // 065: 主题权威子主题分区（分类学单一事实源）
+	  // ============================================================
+	  if (file === '065_add_cluster_subtopics.sql') {
+	    const needsTables = !hasTable(db, 'cluster_topic_partitions') || !hasTable(db, 'cluster_topic_subtopics');
+	    const needsReviewCols =
+	      !hasColumn(db, 'cluster_topic_reviews', 'partition_id') ||
+	      !hasColumn(db, 'cluster_topic_reviews', 'subtopic_key');
+	    if (!needsTables && !needsReviewCols) {
+	      console.log('      → Skipped (cluster_topic_partitions/subtopics already present)');
+	    } else {
+	      const statements = fs
+	        .readFileSync(fullPath, 'utf-8')
+	        .split(';')
+	        .map((item) => item.replace(/--[^\n]*/g, '').trim())
+	        .filter(Boolean);
+	      for (const statement of statements) {
+	        if (/^ALTER TABLE cluster_topic_reviews ADD COLUMN/i.test(statement)) {
+	          const colMatch = statement.match(/ADD COLUMN\s+(\w+)/i);
+	          const column = colMatch ? colMatch[1] : '';
+	          if (column && hasColumn(db, 'cluster_topic_reviews', column)) continue;
+	        }
+	        db.exec(statement + ';');
+	      }
+	      console.log('      → Added cluster_topic_partitions/subtopics and review partition columns');
+	    }
+	    continue;
+	  }
+
 	  // 其他迁移脚本已包含在 001_init.sql 中
 	  console.log('      → Skipped (included in 001_init.sql)');
     }

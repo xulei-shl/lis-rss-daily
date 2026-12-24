@@ -21,6 +21,7 @@ import {
 import { listActiveReviewsByTopic } from '../repo/reviews.js';
 import type { TopicMemberView } from './member-view.js';
 import { partitionReviewGroups, resolveSubtopicTargets } from './review-builder.js';
+import { ensureActiveSubtopicPartition } from './partition-builder.js';
 
 export interface MaterializeGapsInput {
   userId: number;
@@ -98,18 +99,34 @@ export async function materializeTopicGaps(input: MaterializeGapsInput): Promise
     }
   }
 
-  // 划分二级子课题分面，以便将空白精准挂载到所属的专门子课题。
-  // 使用与深度综述相同的划分与稳定 review_key 匹配，避免归属 key 随周度重聚类漂移。
-  const partitions = partitionReviewGroups(input.members);
-  const existingReviews =
-    partitions.length > 0 ? await listActiveReviewsByTopic(input.topicId) : [];
-  const subtopicMemberSets = resolveSubtopicTargets(partitions, existingReviews).map(
-    (target) => ({
-      key: target.key,
-      centroid: target.centroid,
-      memberIds: new Set(target.memberIds),
-    })
-  );
+  // 优先消费权威子主题分区（与深度综述、研究脉络同一份分类，key 天然对齐）。
+  // 仅在无主题/无分区的历史脚本场景回退到旧规则划分，避免破坏既有集成测试。
+  const partitionContext = await ensureActiveSubtopicPartition(input.topicId, input.members);
+  let subtopicMemberSets: Array<{
+    key: string;
+    centroid: Float32Array;
+    memberIds: Set<number>;
+  }>;
+  if (partitionContext && partitionContext.subtopics.length > 0) {
+    subtopicMemberSets = partitionContext.subtopics
+      .filter((item) => !item.isResidual)
+      .map((item) => ({
+        key: item.subtopicKey,
+        centroid: item.centroid,
+        memberIds: new Set(item.memberIds),
+      }));
+  } else {
+    const partitions = partitionReviewGroups(input.members);
+    const existingReviews =
+      partitions.length > 0 ? await listActiveReviewsByTopic(input.topicId) : [];
+    subtopicMemberSets = resolveSubtopicTargets(partitions, existingReviews).map(
+      (target) => ({
+        key: target.key,
+        centroid: target.centroid,
+        memberIds: new Set(target.memberIds),
+      })
+    );
+  }
 
   const rows: GapWriteRow[] = input.gaps.map((gap) => {
     const vectors = gap.evidenceArticleIds

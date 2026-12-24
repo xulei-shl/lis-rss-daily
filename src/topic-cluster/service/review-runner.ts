@@ -41,7 +41,9 @@ import { listTopicMetrics } from '../repo/metrics.js';
 import { loadTopicMembers } from './member-view.js';
 import { buildMatrix } from './matrix.js';
 import { buildTopicReviewContext, renderTopicContextForSubtopic } from './topic-context.js';
-import { buildReviewGroups, matchExistingReview, type ReviewGroup } from './review-builder.js';
+import { buildReviewGroupsFromSubtopics, type ReviewGroup } from './review-builder.js';
+import { ensureActiveSubtopicPartition } from './partition-builder.js';
+import { clearSubtopicReviewDirtyIfRevision } from '../repo/subtopics.js';
 
 const log = logger.child({ module: 'topic-cluster/review-runner' });
 
@@ -81,6 +83,13 @@ export async function runTopicReviews(
 
   const { members } = await loadTopicMembers(topicId);
   const briefs = await getArticleBriefs(members.map((member) => member.articleId));
+  // 权威分区是综述的唯一分组来源；缺失时按规则初始化（零 LLM）。
+  const partitionContext = await ensureActiveSubtopicPartition(topicId, members);
+  const snapshotPartitionId = partitionContext?.partition.id ?? null;
+  const snapshotRevision = partitionContext?.partition.revision ?? 0;
+  const nonResidualKeys = (partitionContext?.subtopics ?? [])
+    .filter((item) => !item.isResidual)
+    .map((item) => item.subtopicKey);
   const [metricRows, activeGaps] = await Promise.all([
     listTopicMetrics(topicId),
     listActiveGapsByTopic(topicId),
@@ -98,14 +107,28 @@ export async function runTopicReviews(
     gaps: activeGaps,
     matrix: topicMatrix,
   });
-  const groups = buildReviewGroups(members, briefs, { topicMatrix });
+  const groups = buildReviewGroupsFromSubtopics(
+    partitionContext?.subtopics ?? [],
+    members,
+    briefs,
+    { topicMatrix }
+  );
   const existing = await listActiveReviewsByTopic(topicId);
 
   if (groups.length === 0) {
     // 主题缩小到不足以综述：旧综述与子课题级空白不再代表当前成员，置为 superseded。
     for (const review of existing) await supersedeReview(review.id, null);
     await supersedeSubtopicGaps(topicId);
-    await clearReviewDirty(topicId, new Date().toISOString());
+    if (partitionContext) {
+      await clearSubtopicReviewDirtyIfRevision({
+        topicId,
+        partitionId: partitionContext.partition.id,
+        expectedRevision: snapshotRevision,
+        cleanKeys: nonResidualKeys,
+      });
+    } else {
+      await clearReviewDirty(topicId, new Date().toISOString());
+    }
     return {
       topicId,
       status: 'skipped',
@@ -126,9 +149,12 @@ export async function runTopicReviews(
     resolvePromptFingerprint(topic.user_id, 'cluster_deep_review'),
     resolvePromptFingerprint(topic.user_id, 'cluster_subtopic_gaps'),
   ]);
+  // 权威分区下 review_key 由 subtopic_key 派生，精确匹配即可；
+  // 历史上按 Jaccard 续写的旧行不再复用，统一 superseded 后按规范 key 重建。
+  const existingByKey = new Map(existing.map((review) => [review.review_key, review]));
   const matchedIds = new Set<number>();
   const assignments = groups.map((group) => {
-    const match = matchExistingReview(group.memberIds, existing, matchedIds);
+    const match = existingByKey.get(group.key) ?? null;
     if (match) matchedIds.add(match.id);
     return { group, match };
   });
@@ -148,9 +174,7 @@ export async function runTopicReviews(
     assignments,
     CLUSTER_CONFIG.llmConcurrency,
     async ({ group, match }) => {
-      const effectiveSubtopicKey = match
-        ? match.review_key.replace(/^rv-/, '')
-        : group.subtopicKey;
+      const effectiveSubtopicKey = group.subtopicKey;
       const reviewContextText = renderTopicContextForSubtopic(topicContext, {
         selfSubtopicKey: effectiveSubtopicKey,
         includeOtherSubtopicGaps: false,
@@ -204,6 +228,8 @@ export async function runTopicReviews(
             userId: topic.user_id,
             setVersion: topic.set_version,
             topicId,
+            partitionId: snapshotPartitionId,
+            subtopicKey: effectiveSubtopicKey,
             title: deepReview.title,
             abstract: deepReview.abstract,
             reviewJson: JSON.stringify(deepReview),
@@ -244,7 +270,12 @@ export async function runTopicReviews(
             { topicId, group: group.key, error: message },
             '深度综述生成失败，保留旧内容并等待下一轮重试'
           );
-          return { action: 'failed' as const, gapsGenerated: 0, error: message };
+          return {
+            action: 'failed' as const,
+            subtopicKey: effectiveSubtopicKey,
+            gapsGenerated: 0,
+            error: message,
+          };
         }
       }
 
@@ -268,7 +299,12 @@ export async function runTopicReviews(
       });
 
       if (gapsHit) {
-        return { action: reviewAction, gapsGenerated: 0, error: null };
+        return {
+          action: reviewAction,
+          subtopicKey: effectiveSubtopicKey,
+          gapsGenerated: 0,
+          error: null,
+        };
       }
 
       try {
@@ -336,14 +372,24 @@ export async function runTopicReviews(
         if (reviewId !== null) {
           await setReviewGapsInputHash(reviewId, gapsInputHash);
         }
-        return { action: reviewAction, gapsGenerated: gapRows.length, error: null };
+        return {
+          action: reviewAction,
+          subtopicKey: effectiveSubtopicKey,
+          gapsGenerated: gapRows.length,
+          error: null,
+        };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         log.warn(
           { topicId, group: group.key, subtopicKey: effectiveSubtopicKey, error: message },
           '子主题独立研究空白生成失败，保留旧空白并等待下一轮重试'
         );
-        return { action: 'failed' as const, gapsGenerated: 0, error: message };
+        return {
+          action: 'failed' as const,
+          subtopicKey: effectiveSubtopicKey,
+          gapsGenerated: 0,
+          error: message,
+        };
       }
     }
   );
@@ -354,20 +400,55 @@ export async function runTopicReviews(
   let failed = 0;
   let gapsGenerated = 0;
   let lastError: string | null = null;
+  // 规模不足 reviewMinMembers 的子主题不生成综述，也视为无需清理的干净子主题，
+  // 否则其历史 review_dirty 会永久阻塞主题级脏标记。
+  const reviewableKeys = new Set(groups.map((group) => group.subtopicKey));
+  const cleanKeys: string[] = nonResidualKeys.filter((key) => !reviewableKeys.has(key));
 
   for (const outcome of outcomes) {
     gapsGenerated += outcome.gapsGenerated;
-    if (outcome.action === 'created') created += 1;
-    else if (outcome.action === 'updated') updated += 1;
-    else if (outcome.action === 'skipped') skipped += 1;
-    else {
+    if (outcome.action === 'created') {
+      created += 1;
+      cleanKeys.push(outcome.subtopicKey);
+    } else if (outcome.action === 'updated') {
+      updated += 1;
+      cleanKeys.push(outcome.subtopicKey);
+    } else if (outcome.action === 'skipped') {
+      skipped += 1;
+      cleanKeys.push(outcome.subtopicKey);
+    } else {
       failed += 1;
       lastError = outcome.error;
     }
   }
 
-  if (failed === 0) {
+  // 快照隔离：若综述期间日增量已修改分区（revision 变化），本轮结果不清理任何脏标记，
+  // 保留给下一轮按最新成员重算，避免旧结果覆盖新修订。
+  let revisionMatched = true;
+  if (partitionContext) {
+    const cleared = await clearSubtopicReviewDirtyIfRevision({
+      topicId,
+      partitionId: partitionContext.partition.id,
+      expectedRevision: snapshotRevision,
+      cleanKeys,
+    });
+    revisionMatched = cleared.revisionMatched;
+  } else if (failed === 0) {
     await clearReviewDirty(topicId, new Date().toISOString());
+  }
+
+  if (!revisionMatched) {
+    return {
+      topicId,
+      status: 'partial',
+      groups: groups.length,
+      created,
+      updated,
+      skipped,
+      failed,
+      gapsGenerated,
+      error: '子主题分区在综述期间已更新，本轮结果按旧修订写入，等待下一轮重算',
+    };
   }
 
   return {
@@ -390,15 +471,20 @@ export function hashReviewContent(review: DeepReview): string {
 export function computeReviewHash(input: {
   topicId: number;
   topicName: string;
-  group: Pick<ReviewGroup, 'memberIds' | 'representativeIds' | 'facetSignature'>;
+  group: Pick<ReviewGroup, 'memberIds' | 'representativeIds' | 'facetSignature'> & {
+    subtopicKey?: string;
+    label?: string;
+  };
   promptFingerprint: string;
   /** 注入综述的主题级上下文（全主题矩阵/时效/主题级空白） */
   context?: string;
 }): string {
   const hash = createHash('sha256');
   hash.update(
-    `review:v3|topic:${input.topicId}|name:${input.topicName}|facet:${CLUSTER_CONFIG.facetContractVersion}|prompt:${input.promptFingerprint}`
+    `review:v4|topic:${input.topicId}|name:${input.topicName}|facet:${CLUSTER_CONFIG.facetContractVersion}|prompt:${input.promptFingerprint}`
   );
+  if (input.group.subtopicKey) hash.update(`|sub:${input.group.subtopicKey}`);
+  if (input.group.label) hash.update(`|label:${input.group.label}`);
   hash.update(`|members:${input.group.memberIds.join(',')}`);
   hash.update(`|reps:${input.group.representativeIds.join(',')}`);
   hash.update(`|facets:${input.group.facetSignature}`);

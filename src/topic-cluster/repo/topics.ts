@@ -216,6 +216,15 @@ export async function markTopicDirty(topicId: number): Promise<void> {
     .execute();
 }
 
+/** 仅标记深度综述待更新（不强制重算多维分析，用于子主题成员局部变化） */
+export async function markTopicReviewDirty(topicId: number): Promise<void> {
+  await getDb()
+    .updateTable('cluster_topics')
+    .set({ review_dirty: 1, updated_at: new Date().toISOString() })
+    .where('id', '=', topicId)
+    .execute();
+}
+
 /** 待重算深度综述的主题 */
 export async function listReviewDirtyTopics(setVersion: number): Promise<ClusterTopicsSelection[]> {
   return getDb()

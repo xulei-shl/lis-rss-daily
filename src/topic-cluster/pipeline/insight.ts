@@ -11,7 +11,12 @@ export type InsightStepResult = InsightRunResult;
 
 export async function runInsightStep(
   setVersion: number,
-  options: { limit?: number; force?: boolean } = {}
+  options: {
+    limit?: number;
+    force?: boolean;
+    skipDirtyTopics?: boolean;
+    topicIds?: readonly number[];
+  } = {}
 ): Promise<InsightStepResult> {
   return runInsightReports(setVersion, options);
 }

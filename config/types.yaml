@@ -124,6 +124,14 @@ task_types:
     priority: 15
     enabled: true
 
+  cluster_judge:
+    code: "cluster_judge"
+    label: "主题聚类-分类判官"
+    label_en: "Cluster Taxonomy Judge"
+    description: "周度重切时审定子主题划分、合并拆分与规范短标签（主题聚类模块）"
+    priority: 16
+    enabled: true
+
 source_types:
   journal:
     code: "journal"

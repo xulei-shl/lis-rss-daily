@@ -98,6 +98,7 @@ async function main(): Promise<void> {
     '059_add_review_gaps_hash.sql',
     '060_add_gap_relation_fields.sql',
     '062_add_gap_maturity.sql',
+    '065_add_cluster_subtopics.sql',
   ]) {
     bootstrap.exec(
       (await import('node:fs')).readFileSync(path.join(sqlDir, file), 'utf8')
@@ -427,7 +428,7 @@ async function main(): Promise<void> {
       assert.equal(areTopicGapsMaterialized([], 'hash-3', 0), true);
     });
 
-    await checkAsync('主题级空白归因使用已有综述 review_key，避免随重聚类漂移', async () => {
+    await checkAsync('主题级空白归因使用权威子主题分区 key，与深度综述 1:1 对齐', async () => {
       const partitions = partitionReviewGroups(members);
       const firstPartition = partitions[0];
       const reviewId = await insertReview({
@@ -469,7 +470,7 @@ async function main(): Promise<void> {
       const rows = await listActiveGapsByTopic(topicForMapping);
       const gapRow = rows.find((row) => row.gap === '归属应复用既有综述身份');
       assert.ok(gapRow);
-      assert.equal(gapRow?.subtopic_key, 'legacy-gap-key');
+      assert.equal(gapRow?.subtopic_key, firstPartition.subtopicKey);
 
       // 综述行缓存指纹可持久化，且重写综述内容时不被清除
       await setReviewGapsInputHash(reviewId, 'gaps-hash-1');

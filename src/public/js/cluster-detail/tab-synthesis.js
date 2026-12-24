@@ -582,6 +582,9 @@ export function renderReviews(detail, articleIndex) {
           '<div class="cluster-review-head">' +
             '<div class="cluster-review-meta">' +
               '<span class="cluster-tag cluster-tag-accent">' + review.memberCount + ' 篇文献支撑</span>' +
+              (review.subtopicLabel
+                ? '<span class="cluster-tag cluster-tag-subtle" title="与「研究脉络」共用的权威子主题标签">子主题：' + escapeHtml(review.subtopicLabel) + '</span>'
+                : '') +
               '<span class="cluster-tag cluster-tag-subtle">子群综述 v' + review.version + '</span>' +
               '<span class="cluster-meta-time">更新于 ' + escapeHtml(formatDateTime(review.updatedAt)) + '</span>' +
             '</div>' +

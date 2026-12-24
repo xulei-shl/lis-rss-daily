@@ -35,6 +35,7 @@ import { runPendingReviews, type ReviewStepResult } from './review.js';
 import { runInsightStep, type InsightStepResult } from './insight.js';
 import { countReviewsByTopic } from '../repo/reviews.js';
 import { runDeriveForDirtyTopics, type DeriveResult } from './derive.js';
+import { runWeeklyRepartition, type RepartitionStepResult } from './repartition.js';
 import { runIncubation, type IncubationResult } from './incubate.js';
 import { runAssignmentRebalance, type RebalanceResult } from './rebalance.js';
 import { runReclaim, type ReclaimResult } from './reclaim.js';
@@ -72,6 +73,8 @@ export interface ClusterRunSummary {
   reclaim: ReclaimResult;
   rebalance: RebalanceResult;
   derive: DeriveResult;
+  /** 完整分析轮次中的周度子主题重切结果（日派生 skipAnalysis 轮次为空统计） */
+  repartition?: RepartitionStepResult;
   analysis: AnalysisStepResult;
   review: ReviewStepResult;
   insight: InsightStepResult;
@@ -276,6 +279,14 @@ export async function runClusterPipeline(
 
     const derive = await runDeriveForDirtyTopics(setVersion);
 
+    // 完整分析轮次同样先做周度重切 + LLM 分类判官，确保 overview/空白/综述消费同一份新分类。
+    const repartition = options.skipAnalysis
+      ? emptyRepartitionStepResult()
+      : await runWeeklyRepartition(setVersion, {
+          limit: options.analysisLimit ?? 20,
+          force: options.forceAnalysis,
+        });
+
     const analysis = options.skipAnalysis
       ? emptyAnalysisStepResult()
       : await runPendingAnalyses(setVersion, {
@@ -290,14 +301,15 @@ export async function runClusterPipeline(
           limit: options.reviewLimit ?? 10,
           force: options.forceAnalysis,
         });
-    // 综述还有积压时先生成综述，避免用半套节点产出很快会过期的洞察报告。
-    const insight =
-      options.skipAnalysis || review.backlog > 0
-        ? emptyInsightStepResult()
-        : await runInsightStep(setVersion, {
-            limit: options.insightLimit,
-            force: options.forceAnalysis,
-          });
+    // 洞察按主题放行：review_dirty 的主题由 insight-runner 自动跳过，
+    // 不再因个别主题综述积压而阻塞其他主题。
+    const insight = options.skipAnalysis
+      ? emptyInsightStepResult()
+      : await runInsightStep(setVersion, {
+          limit: options.insightLimit,
+          force: options.forceAnalysis,
+          skipDirtyTopics: true,
+        });
 
     // 完整轮次（分析 → 综述 → 洞察）成功后，为内容有变化的主题各生成一份版本文件。
     // 日节奏的 skipAnalysis 轮次不触发，避免每日重复产出。
@@ -312,7 +324,21 @@ export async function runClusterPipeline(
       );
     }
 
-    const summary: ClusterRunSummary = { setVersion, drift, facets, routing, incubation, consolidation, reclaim, rebalance, derive, analysis, review, insight };
+    const summary: ClusterRunSummary = {
+      setVersion,
+      drift,
+      facets,
+      routing,
+      incubation,
+      consolidation,
+      reclaim,
+      rebalance,
+      derive,
+      repartition,
+      analysis,
+      review,
+      insight,
+    };
 
     log.info(
       {
@@ -479,6 +505,10 @@ export async function runScheduledDerive(
  *
  * 三步写在同一轮执行日志里，页面能看到每周实际生成了多少综述与洞察。
  */
+export interface WeeklyAnalysisResult extends AnalysisStepResult {
+  repartition: RepartitionStepResult;
+}
+
 export async function runScheduledAnalyses(
   options: {
     limit?: number;
@@ -487,8 +517,10 @@ export async function runScheduledAnalyses(
     insightLimit?: number;
     skipReview?: boolean;
     skipInsight?: boolean;
+    repartitionLimit?: number;
+    skipRepartition?: boolean;
   } = {}
-): Promise<AnalysisStepResult> {
+): Promise<WeeklyAnalysisResult> {
   const { setVersion } = await ensureActiveSet();
 
   return runWithLog('cron', setVersion, async () => {
@@ -497,6 +529,14 @@ export async function runScheduledAnalyses(
       userId: CLUSTER_CONFIG.userId,
       setVersion,
     });
+
+    // 周度重切必须先于分析与综述：否则 overview/空白会基于旧分类生成。
+    const repartition = options.skipRepartition
+      ? emptyRepartitionStepResult()
+      : await runWeeklyRepartition(setVersion, {
+          limit: options.repartitionLimit ?? options.limit ?? CLUSTER_LIMITS.repartitionWeeklyLimit,
+          force: options.force,
+        });
 
     const analysis = await runPendingAnalyses(setVersion, {
       limit: options.limit ?? 200,
@@ -508,13 +548,13 @@ export async function runScheduledAnalyses(
           limit: options.reviewLimit ?? CLUSTER_LIMITS.reviewWeeklyLimit,
           force: options.force,
         });
-    const insight =
-      options.skipInsight || review.backlog > 0
-        ? emptyInsightStepResult()
-        : await runInsightStep(setVersion, {
-            limit: options.insightLimit,
-            force: options.force,
-          });
+    const insight = options.skipInsight
+      ? emptyInsightStepResult()
+      : await runInsightStep(setVersion, {
+          limit: options.insightLimit,
+          force: options.force,
+          skipDirtyTopics: true,
+        });
 
     await generateTopicDocuments(
       [
@@ -526,7 +566,7 @@ export async function runScheduledAnalyses(
     );
 
     return {
-      result: analysis,
+      result: { ...analysis, repartition },
       counters: {
         facetSucceeded: 0,
         facetFailed: 0,
@@ -682,6 +722,19 @@ function emptyReviewStepResult(): ReviewStepResult {
 
 function emptyInsightStepResult(): InsightStepResult {
   return { status: 'skipped', clusters: 0, created: 0, updated: 0, skipped: 0, failed: 0, errors: [], topicIds: [] };
+}
+
+function emptyRepartitionStepResult(): RepartitionStepResult {
+  return {
+    attempted: 0,
+    ok: 0,
+    fallback: 0,
+    unchanged: 0,
+    failed: 0,
+    failures: [],
+    processedTopicIds: [],
+    changedTopicIds: [],
+  };
 }
 
 export function isClusterEnabled(): boolean {

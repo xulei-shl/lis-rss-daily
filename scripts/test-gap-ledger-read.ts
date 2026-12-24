@@ -53,6 +53,7 @@ async function main(): Promise<void> {
     '059_add_review_gaps_hash.sql',
     '060_add_gap_relation_fields.sql',
     '062_add_gap_maturity.sql',
+    '065_add_cluster_subtopics.sql',
   ]) {
     bootstrap.exec(fs.readFileSync(path.join(sqlDir, file), 'utf8'));
   }

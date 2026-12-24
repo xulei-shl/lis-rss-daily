@@ -1,21 +1,28 @@
 /**
  * 簇内脉络构建（规则先行，零 token）。
  *
- * 流程：成员视图 → 角度分群 → 角度内时间串链 → 落库。
- * LLM **不参与**这一步；它的角度名与叙述由 analysis-runner 事后按 angle_key 回填。
- *
- * 降级纪律：某角度完全没有连续承接段时，标记为 `divergent`（并列子域）并保留
- * 全部成员——宁可少给演进结论，也不丢弃文献（设计文档 §7.5）。
+ * 权威分区上线后，脉络不再自行分群：
+ *   - 直接消费当前 active 分区中的子主题（含残差子主题）；
+ *   - 每个子主题内部按时间串链，产出 linear / divergent；
+ *   - 残差子主题强制 divergent，作为「新兴 / 未归类」展示，
+ *     不再与 Tab 1 综述各自维护不同子主题集合。
+ * LLM 只负责叙述回填（analysis-runner），不参与分群。
  */
 
 import { CLUSTER_CONFIG, CLUSTER_LIMITS } from '../config.js';
-import { buildThreads, groupAngles, type ChainItem } from '../domain/chaining.js';
+import {
+  buildThreads,
+  type AngleGroup,
+  type ChainItem,
+  type Thread,
+} from '../domain/chaining.js';
+import { RESIDUAL_SUBTOPIC_LABEL, type SubtopicRecord } from '../domain/subtopics.js';
 import { splitByMedian, trendLabel } from '../domain/metrics.js';
 import {
-  listPreviousThreadIdentities,
   replaceTopicThreads,
   type ThreadWriteRow,
 } from '../repo/threads.js';
+import { ensureActiveSubtopicPartition } from './partition-builder.js';
 import { loadTopicMembers, type TopicMemberView } from './member-view.js';
 
 export interface ThreadBuildResult {
@@ -30,7 +37,10 @@ export interface ThreadBuildResult {
 }
 
 /** 重建某主题的脉络（整体替换，天然幂等） */
-export async function rebuildTopicThreads(topicId: number): Promise<ThreadBuildResult> {
+export async function rebuildTopicThreads(
+  topicId: number,
+  options: { subtopics?: SubtopicRecord[] } = {}
+): Promise<ThreadBuildResult> {
   const { members, missingFacetArticleIds } = await loadTopicMembers(topicId);
 
   if (members.length === 0) {
@@ -46,23 +56,60 @@ export async function rebuildTopicThreads(topicId: number): Promise<ThreadBuildR
     };
   }
 
-  const items: ChainItem[] = members.map(toChainItem);
-  const previous = await listPreviousThreadIdentities(topicId);
+  let subtopics = options.subtopics;
+  if (!subtopics || subtopics.length === 0) {
+    const context = await ensureActiveSubtopicPartition(topicId, members);
+    subtopics = context?.subtopics ?? [];
+  }
 
-  const angles = groupAngles(items, CLUSTER_CONFIG.angleThreshold, {
-    maxAngleCount: CLUSTER_LIMITS.maxAngleCount,
-    previous,
-  });
+  const memberById = new Map(members.map((member) => [member.articleId, member]));
+  const groups: AngleGroup[] = [];
+  for (const subtopic of subtopics) {
+    const groupMembers = subtopic.memberIds
+      .map((id) => memberById.get(id))
+      .filter((member): member is TopicMemberView => Boolean(member))
+      .map(toChainItem);
+    if (groupMembers.length === 0) continue;
+    const label = subtopic.isResidual ? RESIDUAL_SUBTOPIC_LABEL : subtopic.label;
+    groups.push({
+      subtopicKey: subtopic.subtopicKey,
+      label,
+      angleKey: subtopic.subtopicKey,
+      angleLabel: label,
+      members: groupMembers,
+      centroid: subtopic.centroid,
+    });
+  }
 
-  const { threads, loose } = buildThreads(angles, {
+  const { threads } = buildThreads(groups, {
     minThreadLength: CLUSTER_LIMITS.minThreadLength,
     strongThreshold: CLUSTER_CONFIG.strongThreshold,
     chainThreshold: CLUSTER_CONFIG.chainThreshold,
   });
 
+  const residualKeys = new Set(
+    subtopics.filter((item) => item.isResidual).map((item) => item.subtopicKey)
+  );
+  const normalizedThreads: Thread[] = threads.map((thread) => {
+    if (!residualKeys.has(thread.angleKey)) return thread;
+    return {
+      ...thread,
+      angleLabel: RESIDUAL_SUBTOPIC_LABEL,
+      patternType: 'divergent',
+      steps: thread.steps.map((step) => ({
+        ...step,
+        relation: step.seq === 0 ? 'origin' : 'shift',
+        sharedMethod: false,
+        sharedObject: false,
+        academicRole: 'divergent',
+        isRepresentative: false,
+      })),
+    };
+  });
+
   const dateOf = new Map(members.map((member) => [member.articleId, member.eventDate]));
 
-  const rows: ThreadWriteRow[] = threads.map((thread) => {
+  const rows: ThreadWriteRow[] = normalizedThreads.map((thread) => {
     const dates = thread.steps
       .map((step) => dateOf.get(step.articleId) ?? null)
       .filter((date): date is string => Boolean(date))
@@ -84,7 +131,10 @@ export async function rebuildTopicThreads(topicId: number): Promise<ThreadBuildR
       })),
       periodStart: dates.length > 0 ? dates[0] : null,
       periodEnd: dates.length > 0 ? dates[dates.length - 1] : null,
-      trend: threadTrend(thread.steps.map((step) => step.articleId), dateOf),
+      trend: threadTrend(
+        thread.steps.map((step) => step.articleId),
+        dateOf
+      ),
       summary: null,
     };
   });
@@ -94,7 +144,7 @@ export async function rebuildTopicThreads(topicId: number): Promise<ThreadBuildR
   return {
     memberCount: members.length,
     threadCount: rows.length,
-    looseCount: loose.length,
+    looseCount: 0,
     linearCount: rows.filter((row) => row.patternType === 'linear').length,
     divergentCount: rows.filter((row) => row.patternType === 'divergent').length,
     angleKeys: rows.map((row) => row.angleKey),

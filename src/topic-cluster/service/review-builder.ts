@@ -24,6 +24,8 @@ export interface ReviewGroup {
   /** 稳定身份（与 subtopicKey 严格对齐） */
   key: string;
   subtopicKey: string;
+  /** 权威子主题规范短标签（来自分区，不由综述自行命名） */
+  label?: string;
   memberIds: number[];
   representativeIds: number[];
   /** 已归一化的群质心，供洞察层二次聚类 */
@@ -68,6 +70,9 @@ export interface SubtopicGapTarget {
 export interface BuildReviewGroupsOptions {
   /** 主题级全局矩阵；注入子课题统计供小样本局部对比 */
   topicMatrix?: MatrixResult | null;
+  /** 权威子主题规范标签 */
+  label?: string;
+  isResidual?: boolean;
 }
 
 export function buildReviewGroups(
@@ -78,6 +83,54 @@ export function buildReviewGroups(
   return partitionReviewGroups(members).map((partition) =>
     buildGroup(partition, briefs, options)
   );
+}
+
+export interface ReviewSubtopicInput {
+  subtopicKey: string;
+  label: string;
+  memberIds: number[];
+  centroid: Float32Array;
+  isResidual?: boolean;
+}
+
+/**
+ * 权威分区 → 深度综述分组（1:1 对齐，不再二次聚类）。
+ * 残差子主题（未归类新文献）不生成深度综述；其余子主题成员数达标即生成。
+ */
+export function buildReviewGroupsFromSubtopics(
+  subtopics: readonly ReviewSubtopicInput[],
+  members: TopicMemberView[],
+  briefs: Map<number, ArticleBrief>,
+  options: BuildReviewGroupsOptions = {}
+): ReviewGroup[] {
+  const memberMap = new Map(members.map((member) => [member.articleId, member]));
+  const partitions: SubtopicPartition[] = [];
+  const metaByKey = new Map<string, { label: string; isResidual: boolean }>();
+
+  for (const subtopic of subtopics) {
+    if (subtopic.isResidual) continue;
+    const groupMembers = subtopic.memberIds
+      .map((id) => memberMap.get(id))
+      .filter((member): member is TopicMemberView => Boolean(member));
+    if (groupMembers.length < CLUSTER_LIMITS.reviewMinMembers) continue;
+    const centroid =
+      subtopic.centroid && subtopic.centroid.length > 0
+        ? subtopic.centroid
+        : centroidOf(groupMembers.map((member) => member.vector));
+    const partition = buildPartition(groupMembers, centroid, subtopic.subtopicKey);
+    partitions.push(partition);
+    metaByKey.set(partition.key, { label: subtopic.label, isResidual: false });
+  }
+
+  return partitions
+    .sort((a, b) => b.memberIds.length - a.memberIds.length || a.key.localeCompare(b.key))
+    .slice(0, CLUSTER_LIMITS.maxSubtopics)
+    .map((partition) =>
+      buildGroup(partition, briefs, {
+        ...options,
+        ...(metaByKey.get(partition.key) ?? { label: partition.subtopicKey }),
+      })
+    );
 }
 
 /**
@@ -91,7 +144,7 @@ export function partitionReviewGroups(members: TopicMemberView[]): SubtopicParti
   const subtopics = groupSubtopics(
     members.map(toChainItem),
     CLUSTER_CONFIG.subtopicThreshold,
-    { maxSubtopics: CLUSTER_LIMITS.reviewMaxGroups }
+    { maxSubtopics: CLUSTER_LIMITS.maxSubtopics }
   );
 
   const memberMap = new Map(members.map((member) => [member.articleId, member]));
@@ -116,7 +169,7 @@ export function partitionReviewGroups(members: TopicMemberView[]): SubtopicParti
 
   return partitions
     .sort((a, b) => b.memberIds.length - a.memberIds.length || a.key.localeCompare(b.key))
-    .slice(0, CLUSTER_LIMITS.reviewMaxGroups);
+    .slice(0, CLUSTER_LIMITS.maxSubtopics);
 }
 
 /**
@@ -257,6 +310,7 @@ function buildGroup(
   return {
     key,
     subtopicKey,
+    ...(options.label ? { label: options.label } : {}),
     memberIds: partition.memberIds,
     representativeIds: selected.map((member) => member.articleId),
     centroid,

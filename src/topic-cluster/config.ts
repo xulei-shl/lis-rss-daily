@@ -76,6 +76,8 @@ export const CLUSTER_CONFIG = Object.freeze({
   subtopicGapsOutputTokens: Math.min(4_096, analysisOutputTokens),
   /** 主题内洞察报告输出上限 */
   insightOutputTokens: analysisOutputTokens,
+  /** 周度子主题分类判官输出上限 */
+  taxonomyJudgeOutputTokens: Math.min(4_096, analysisOutputTokens),
 });
 
 /**
@@ -90,6 +92,7 @@ export const CLUSTER_TASKS = Object.freeze({
   naming: 'cluster_naming',
   review: 'cluster_review',
   insight: 'cluster_insight',
+  judge: 'cluster_judge',
 });
 
 /** 多维分析落库状态（设计文档 §7.7） */
@@ -97,8 +100,14 @@ export type AnalysisStatus = 'ok' | 'partial' | 'insufficient_data' | 'failed';
 
 /** 模块内部规则常量（规则层调优，不暴露为环境变量） */
 export const CLUSTER_LIMITS = Object.freeze({
-  /** 单主题最多角度数（K_target 上限），超出后合并最相近角度 */
+  /** 兼容旧脉络接口：单主题最多角度数 */
   maxAngleCount: 10,
+  /** 权威子主题上限（综述/脉络/空白全模块统一口径） */
+  maxSubtopics: 10,
+  /** 分类判官每个子主题提供的代表文献证据数 */
+  taxonomyJudgeReps: 6,
+  /** 周度重切单轮最多处理主题数 */
+  repartitionWeeklyLimit: 200,
   /** 连续承接段的最少篇数，低于此标记为并列子域，不生成时间演进 */
   minThreadLength: 3,
   /** 低于此文章数不生成多维分析（走 insufficient_data 降级） */
@@ -137,8 +146,8 @@ export const CLUSTER_LIMITS = Object.freeze({
   reviewClusterThreshold: 0.7,
   /** 深度综述：语义子课题的最小成员数（最少 2 篇成簇并支持综述） */
   reviewMinMembers: 2,
-  /** 深度综述：单主题最多生成的子簇综述数 */
-  reviewMaxGroups: 8,
+  /** 深度综述：兼容旧接口的子簇上限（与 maxSubtopics 统一） */
+  reviewMaxGroups: 10,
   /** 深度综述：每篇综述最多携带的证据文献数 */
   reviewEvidenceCap: 18,
   /** 子主题独立空白分析：每个子主题最多产出的研究空白条数 */

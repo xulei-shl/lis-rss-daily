@@ -13,6 +13,8 @@ export interface ReviewWriteRow {
   setVersion: number;
   topicId: number;
   reviewKey: string;
+  partitionId?: number | null;
+  subtopicKey?: string | null;
   title: string;
   abstract: string;
   reviewJson: string;
@@ -35,6 +37,8 @@ export async function insertReview(row: ReviewWriteRow): Promise<number> {
       set_version: row.setVersion,
       topic_id: row.topicId,
       review_key: row.reviewKey,
+      partition_id: row.partitionId ?? null,
+      subtopic_key: row.subtopicKey ?? null,
       title: row.title,
       abstract: row.abstract,
       review_json: row.reviewJson,
@@ -62,6 +66,8 @@ export async function updateReview(
   await getDb()
     .updateTable('cluster_topic_reviews')
     .set({
+      partition_id: row.partitionId ?? null,
+      subtopic_key: row.subtopicKey ?? null,
       title: row.title,
       abstract: row.abstract,
       review_json: row.reviewJson,

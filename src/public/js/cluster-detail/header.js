@@ -51,6 +51,7 @@ export function renderHeader(detail) {
   const statusNotice = renderStatusNotice(detail);
   const hasFooter = Boolean(keywords || statusNotice);
   const adjustPill = renderAdjustmentPill(detail.adjustment);
+  const partitionPill = renderPartitionPill(detail.partition);
 
   return (
     '<div class="cluster-detail-header">' +
@@ -84,6 +85,9 @@ export function renderHeader(detail) {
         '<span class="cluster-meta-pill" title="文献涵盖时间段">' + escapeHtml(range) + '</span>' +
         '<span class="cluster-meta-dot" aria-hidden="true">·</span>' +
         '<span class="cluster-meta-pill" title="研究脉络数">' + (detail.angles || []).length + ' 条脉络</span>' +
+        (partitionPill
+          ? '<span class="cluster-meta-dot" aria-hidden="true">·</span>' + partitionPill
+          : '') +
         (reviewsCount > 0
           ? '<span class="cluster-meta-dot" aria-hidden="true">·</span>' +
             '<span class="cluster-meta-pill" title="子群深度综述数"><strong>' + reviewsCount + '</strong> 个子课题综述</span>'
@@ -108,6 +112,33 @@ export function renderHeader(detail) {
           '</div>'
         : '') +
     '</div>'
+  );
+}
+
+/**
+ * 权威子主题分类版本提示：同一份分类同时驱动「综述与洞察」与「研究脉络」，
+ * 待更新子主题数为 0 时表示两 Tab 已对齐。
+ */
+function renderPartitionPill(partition) {
+  if (!partition) return '';
+  const judgeLabel =
+    partition.judgeStatus === 'ok'
+      ? 'LLM 审定'
+      : partition.judgeStatus === 'fallback'
+        ? '规则回退'
+        : '规则初始化';
+  const dirty = partition.dirtySubtopicCount || 0;
+  const staleLabel = dirty > 0 ? ' · 综述待更新 ' + dirty : ' · 综述已对齐';
+  const title =
+    '权威子主题分类 v' + partition.version + ' · 修订 r' + partition.revision +
+    '（' + judgeLabel + '）；子主题 ' + partition.subtopicCount + ' 个' +
+    (partition.residualCount > 0 ? ' + 未归类 ' + partition.residualCount + ' 组' : '') +
+    (partition.needsRecluster ? '；已累积日增量，等待周度重切' : '');
+  return (
+    '<span class="cluster-meta-pill cluster-meta-partition" title="' + escapeHtml(title) + '">' +
+      '分类 v' + partition.version + ' · r' + partition.revision +
+      ' · ' + escapeHtml(judgeLabel + staleLabel) +
+    '</span>'
   );
 }
 

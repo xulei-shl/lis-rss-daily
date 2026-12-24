@@ -66,6 +66,8 @@ export interface DatabaseTable {
   topic_metrics_period: TopicMetricsPeriodTable;
   cluster_topic_analysis: ClusterTopicAnalysisTable;
   cluster_run_logs: ClusterRunLogsTable;
+  cluster_topic_partitions: ClusterTopicPartitionsTable;
+  cluster_topic_subtopics: ClusterTopicSubtopicsTable;
   cluster_topic_reviews: ClusterTopicReviewsTable;
   cluster_topic_gaps: ClusterTopicGapsTable;
   cluster_insight_reports: ClusterInsightReportsTable;
@@ -679,6 +681,50 @@ export interface TopicMetricsPeriodTable {
   object_entropy: number | null;
 }
 
+/** 主题的权威子主题分区版本（sql/065） */
+export interface ClusterTopicPartitionsTable {
+  id: Generated<number>;
+  user_id: number;
+  set_version: number;
+  topic_id: number;
+  /** 周度重切发布的版本号（每主题递增） */
+  version: number;
+  /** 日度归入/迁出修订号（同一 version 内递增） */
+  revision: number;
+  status: 'active' | 'archived';
+  algo_version: string;
+  params_hash: string;
+  /** rule=规则初始分区；ok=LLM 判官成功；fallback=判官失败回退规则 */
+  judge_status: 'rule' | 'ok' | 'fallback';
+  judge_error: string | null;
+  /** 1=成员发生过日度变化，等待下一次周度重切 */
+  needs_recluster: Generated<number>;
+  created_at: Generated<string>;
+  updated_at: Generated<string>;
+  archived_at: string | null;
+}
+
+/** 权威分区内的子主题（含残差子主题，sql/065） */
+export interface ClusterTopicSubtopicsTable {
+  id: Generated<number>;
+  partition_id: number;
+  user_id: number;
+  set_version: number;
+  topic_id: number;
+  subtopic_key: string;
+  label: string;
+  member_ids_json: string;
+  centroid: Buffer | null;
+  centroid_dim: number | null;
+  size: Generated<number>;
+  is_residual: Generated<number>;
+  order_index: number;
+  /** 该子主题的综述是否待更新（残差子主题恒为 0） */
+  review_dirty: Generated<number>;
+  created_at: Generated<string>;
+  updated_at: Generated<string>;
+}
+
 /** 主题内语义子簇的长篇综述（sql/051） */
 export interface ClusterTopicReviewsTable {
   id: Generated<number>;
@@ -687,6 +733,10 @@ export interface ClusterTopicReviewsTable {
   topic_id: number;
   /** 稳定身份：首次生成时的核心锚点哈希，续写不改变 */
   review_key: string;
+  /** 对应权威分区（sql/065） */
+  partition_id: number | null;
+  /** 对应权威子主题 key（无 rv- 前缀，sql/065） */
+  subtopic_key: string | null;
   title: string;
   abstract: string;
   review_json: string;
@@ -705,6 +755,8 @@ export interface ClusterTopicReviewsTable {
   created_at: Generated<string>;
   updated_at: string;
 }
+
+
 
 /** 物化的研究空白（sql/051），供跨主题二次聚类与洞察回链 */
 export interface ClusterTopicGapsTable {
@@ -869,6 +921,8 @@ export type RejectedArticlesSelection = SelectionType<RejectedArticlesTable>;
 export type UserDailyScoresSelection = SelectionType<UserDailyScoresTable>;
 export type ClusterTopicSetsSelection = SelectionType<ClusterTopicSetsTable>;
 export type ClusterTopicsSelection = SelectionType<ClusterTopicsTable>;
+export type ClusterTopicPartitionsSelection = SelectionType<ClusterTopicPartitionsTable>;
+export type ClusterTopicSubtopicsSelection = SelectionType<ClusterTopicSubtopicsTable>;
 export type ArticleClusterFacetsSelection = SelectionType<ArticleClusterFacetsTable>;
 export type ArticleTopicLinksSelection = SelectionType<ArticleTopicLinksTable>;
 export type ClusterTopicRemapSelection = SelectionType<ClusterTopicRemapTable>;

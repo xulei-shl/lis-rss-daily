@@ -60,6 +60,7 @@ import { config as appConfig } from '../config.js';
 import { listPublishedInsightReports } from './repo/insights.js';
 import { listTopicDocuments } from './repo/documents.js';
 import { listReviewsByTopic } from './repo/reviews.js';
+import { getActivePartitionSummary } from './repo/subtopics.js';
 import { listActiveGapsByTopic } from './repo/gaps.js';
 import { dedupeGaps } from './service/gap-reconcile.js';
 import type { DeepReview } from './llm/review.js';
@@ -290,6 +291,8 @@ export interface TopicReviewItem {
   id: number;
   reviewKey: string;
   subtopicKey: string;
+  /** 权威分区的规范子主题短标签（与 Tab 2 研究脉络同一份标签） */
+  subtopicLabel?: string | null;
   title: string;
   abstract: string;
   status: string;
@@ -345,6 +348,27 @@ export interface AdjacentTopic {
   evidence: Array<{ id: number; title: string; url: string | null }>;
 }
 
+export interface TopicPartitionInfo {
+  id: number;
+  version: number;
+  revision: number;
+  status: string;
+  judgeStatus: string;
+  judgeError: string | null;
+  needsRecluster: boolean;
+  updatedAt: string;
+  subtopicCount: number;
+  residualCount: number;
+  dirtySubtopicCount: number;
+  subtopics: Array<{
+    subtopicKey: string;
+    label: string;
+    size: number;
+    isResidual: boolean;
+    reviewDirty: boolean;
+  }>;
+}
+
 export interface TopicDetail {
   id: number;
   slug: string;
@@ -380,6 +404,8 @@ export interface TopicDetail {
   } | null;
   /** 同一版本下的相关主题（语义向量检索候选 + LLM 复核的关系类型与解释） */
   adjacent: AdjacentTopic[];
+  /** 权威子主题分类版本（两 Tab 共用同一份分类的元信息与待更新状态） */
+  partition: TopicPartitionInfo | null;
   /** 主题内语义子簇的深度综述 */
   reviews: TopicReviewItem[];
   /** 该主题内部的洞察报告（综合本主题多个综述子簇） */
@@ -415,6 +441,7 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
     versionTopics,
     gapRows,
     documentRows,
+    partitionSummary,
   ] = await Promise.all([
     getDb()
       .selectFrom('cluster_topic_analysis')
@@ -436,10 +463,32 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
     listTopicsByVersion(topic.set_version),
     listActiveGapsByTopic(topic.id),
     listTopicDocuments(topic.id),
+    getActivePartitionSummary(topic.id),
   ]);
 
   const parsedAnalysis = parseAnalysis(analysisRow?.analysis_json ?? null);
   const ledgerGaps = dedupeGapRows(gapRows);
+  const partitionInfo: TopicPartitionInfo | null = partitionSummary
+    ? {
+        id: partitionSummary.partition.id,
+        version: partitionSummary.partition.version,
+        revision: partitionSummary.partition.revision,
+        status: partitionSummary.partition.status,
+        judgeStatus: partitionSummary.partition.judge_status,
+        judgeError: partitionSummary.partition.judge_error,
+        needsRecluster: partitionSummary.partition.needs_recluster === 1,
+        updatedAt: partitionSummary.partition.updated_at,
+        subtopicCount: partitionSummary.subtopicCount,
+        residualCount: partitionSummary.residualCount,
+        dirtySubtopicCount: partitionSummary.dirtySubtopicCount,
+        subtopics: partitionSummary.subtopics,
+      }
+    : null;
+  const subtopicLabelByKey = new Map(
+    (partitionSummary?.subtopics ?? [])
+      .filter((item) => !item.isResidual)
+      .map((item) => [item.subtopicKey, item.label])
+  );
   // analysis_json.gaps 不再作为读取事实源：兼容字段改为从空白账本派生（仅主题级）
   const analysis: AnalysisResult | null = parsedAnalysis
     ? {
@@ -647,13 +696,16 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
       errorMessage: run.errorMessage,
     })),
     adjacent,
+    partition: partitionInfo,
     reviews: reviewRows
-      .map((row) => {
+      .map((row): TopicReviewItem | null => {
         const normKey = row.review_key.replace(/^rv-/, '');
         const matchingGaps = ledgerGaps.filter(
           (gap) => gap.subtopicKey !== null && gap.subtopicKey === normKey
         );
-        return toTopicReview(row, matchingGaps);
+        const item = toTopicReview(row, matchingGaps);
+        if (!item) return null;
+        return { ...item, subtopicLabel: subtopicLabelByKey.get(normKey) ?? null };
       })
       .filter((review): review is TopicReviewItem => review !== null),
     insights: insightRows

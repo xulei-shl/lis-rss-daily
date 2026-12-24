@@ -80,6 +80,10 @@ const DEFAULT_PROMPT_CONFIG: Record<
     fileName: 'cluster_insight.md',
     name: '主题聚类主题内洞察报告',
   },
+  cluster_taxonomy_judge: {
+    fileName: 'cluster_taxonomy_judge.md',
+    name: '主题聚类子主题分类判官（周度重切）',
+  },
 };
 
 /**

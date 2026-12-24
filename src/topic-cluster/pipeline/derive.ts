@@ -9,6 +9,7 @@
 import { logger } from '../../logger.js';
 import { listDirtyTopics, listTopicsByVersion } from '../repo/topics.js';
 import { rebuildTopicMetrics } from '../service/metrics-builder.js';
+import { syncTopicPartitionDaily } from '../service/partition-builder.js';
 import { rebuildTopicThreads } from '../service/thread-builder.js';
 
 const log = logger.child({ module: 'topic-cluster/derive' });
@@ -20,6 +21,10 @@ export interface DeriveResult {
   threadsTotal: number;
   /** 切面缺失的成员（数据完整性信号，正常应为空） */
   missingFacetArticleIds: number[];
+  /** 本轮完成日度成员同步的权威分区数 */
+  partitionsSynced: number;
+  /** 其中发生成员/成员归属变动的主题数 */
+  partitionsChanged: number;
 }
 
 export async function runDeriveForDirtyTopics(
@@ -36,11 +41,18 @@ export async function runDeriveForDirtyTopics(
     metricsRebuilt: 0,
     threadsTotal: 0,
     missingFacetArticleIds: [],
+    partitionsSynced: 0,
+    partitionsChanged: 0,
   };
   if (topics.length === 0) return result;
 
   for (const topic of topics) {
-    const threads = await rebuildTopicThreads(topic.id);
+    // 先做权威分区的日度成员同步（零 LLM，不重切分类框架），再按同一份分区重建脉络。
+    const partition = await syncTopicPartitionDaily(topic.id);
+    result.partitionsSynced += 1;
+    if (partition.changed) result.partitionsChanged += 1;
+
+    const threads = await rebuildTopicThreads(topic.id, { subtopics: partition.subtopics });
     result.threadsRebuilt += 1;
     result.threadsTotal += threads.threadCount;
     result.missingFacetArticleIds.push(...threads.missingFacetArticleIds);
@@ -58,7 +70,12 @@ export async function runDeriveForDirtyTopics(
   }
 
   log.info(
-    { topics: topics.length, threads: result.threadsTotal },
+    {
+      topics: topics.length,
+      threads: result.threadsTotal,
+      partitionsSynced: result.partitionsSynced,
+      partitionsChanged: result.partitionsChanged,
+    },
     '派生数据重算完成'
   );
 

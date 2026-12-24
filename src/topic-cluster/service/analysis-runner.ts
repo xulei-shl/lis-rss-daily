@@ -170,7 +170,9 @@ export async function runTopicAnalysis(
     promptSignature: `phaseA:${phaseAPromptFingerprint}|phaseB:${phaseBPromptFingerprint}`,
     memberIds: members.map((member) => member.articleId),
     facetTexts: members.map((member) => buildFacetSignature(member)),
-    angleKeys: threads.map((thread) => `${thread.angle_key}:${thread.pattern_type}`),
+    angleKeys: threads.map(
+      (thread) => `${thread.angle_key}:${thread.pattern_type}:${thread.angle_label ?? ''}`
+    ),
     representativeIds: threadArticleRows
       .filter((row) => row.is_representative === 1)
       .map((row) => row.article_id),
@@ -553,7 +555,7 @@ export function computeInputHash(input: {
 }): string {
   const hash = createHash('sha256');
   // 提示词模板指纹、关联分析、跨主题空白契约以及指标/时效指纹升级后，旧缓存必须失效并重算。
-  hash.update(`contract:v5|topic:${input.topicId}|name:${input.name}`);
+  hash.update(`contract:v6|topic:${input.topicId}|name:${input.name}`);
   hash.update(`|keywords:${input.keywords.join(',')}`);
   hash.update(`|facet:${CLUSTER_CONFIG.facetContractVersion}`);
   hash.update(`|metrics:${input.metricsSignature}`);
@@ -589,8 +591,10 @@ async function applyAngleNarratives(
   for (const thread of threads) {
     const angle = byKey.get(thread.angle_key);
     if (!angle) continue;
-    if (thread.angle_label === angle.label && thread.summary === angle.narrative) continue;
-    await updateThreadNarrative(thread.id, angle.label, angle.narrative);
+    // 权威分类标签由 partitions 统一维护，阶段 A 只负责叙述，不覆盖规范短标签。
+    const canonicalLabel = thread.angle_label ?? angle.label;
+    if (thread.angle_label === canonicalLabel && thread.summary === angle.narrative) continue;
+    await updateThreadNarrative(thread.id, canonicalLabel, angle.narrative);
   }
 }
 

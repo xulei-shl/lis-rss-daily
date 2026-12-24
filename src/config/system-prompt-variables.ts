@@ -450,6 +450,27 @@ export const PROMPT_VARIABLES: Record<string, Record<string, VariableDescription
   },
 
   /**
+   * cluster_taxonomy_judge 类型变量 - 周度子主题分类判官
+   */
+  cluster_taxonomy_judge: {
+    TOPIC_NAME: {
+      description: '所属主题名称',
+      source: 'cluster_topics.name',
+      required: true,
+    },
+    TOPIC_KEYWORDS: {
+      description: '主题关键词（逗号分隔）',
+      source: 'cluster_topics.keywords',
+      required: true,
+    },
+    SUBTOPICS_JSON: {
+      description: '候选子主题（含全部成员 id 与代表文献切面）',
+      source: '规则聚类 + article_cluster_facets + articles.title',
+      required: true,
+    },
+  },
+
+  /**
    * cluster_naming 类型变量 - 主题命名
    */
   cluster_naming: {
@@ -542,4 +563,4 @@ export const TASK_TYPES = _taskTypes as readonly string[];
 /**
  * 任务类型（用于 LLM 配置验证）
  */
-export type TaskType = 'filter' | 'summary' | 'keywords' | 'translation' | 'daily_summary' | 'daily_summary_journal' | 'daily_summary_blog_news' | 'analysis' | 'insights' | 'email_parse' | 'cluster_facet' | 'cluster_analysis' | 'cluster_naming' | 'cluster_review' | 'cluster_insight';
+export type TaskType = 'filter' | 'summary' | 'keywords' | 'translation' | 'daily_summary' | 'daily_summary_journal' | 'daily_summary_blog_news' | 'analysis' | 'insights' | 'email_parse' | 'cluster_facet' | 'cluster_analysis' | 'cluster_naming' | 'cluster_review' | 'cluster_insight' | 'cluster_judge';

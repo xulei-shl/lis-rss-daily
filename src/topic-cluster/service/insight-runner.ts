@@ -52,6 +52,8 @@ export interface RunInsightOptions {
   force?: boolean;
   /** 只处理这些主题；不传则处理集合内全部主题（单主题重跑用） */
   topicIds?: readonly number[];
+  /** 是否跳过 review_dirty=1 的主题（默认 true，避免用旧综述生成洞察） */
+  skipDirtyTopics?: boolean;
 }
 
 export async function runInsightReports(
@@ -65,9 +67,14 @@ export async function runInsightReports(
     listActiveInsightReports(setVersion),
   ]);
   const targetTopicIds = options.topicIds ? new Set(options.topicIds) : null;
-  const topics = targetTopicIds
+  const selectedTopics = targetTopicIds
     ? allTopics.filter((topic) => targetTopicIds.has(topic.id))
     : allTopics;
+  // 按主题放行：综述仍待重算的主题不生成洞察，其余主题照常进行，不再被全局 backlog 阻塞。
+  const topics =
+    options.skipDirtyTopics === false
+      ? selectedTopics
+      : selectedTopics.filter((topic) => topic.review_dirty === 0);
 
   // 052 之前的跨主题报告无法归属单一主题，保留审计但不再参与增量匹配。
   // 单主题重跑不清理全库遗留报告，避免误伤其他主题。

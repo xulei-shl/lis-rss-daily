@@ -49,6 +49,7 @@ async function main(): Promise<void> {
     '062_add_gap_maturity.sql',
     '063_add_cluster_wiki_projection.sql',
     '064_add_cluster_ui_events.sql',
+    '065_add_cluster_subtopics.sql',
   ]) {
     bootstrap.exec(fs.readFileSync(path.join(sqlDir, file), 'utf8'));
   }

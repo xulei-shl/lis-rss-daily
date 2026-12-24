@@ -47,6 +47,8 @@ const CLUSTER_TABLES = [
   'cluster_insight_reports',
   'cluster_topic_gaps',
   'cluster_topic_reviews',
+  'cluster_topic_subtopics',
+  'cluster_topic_partitions',
   'cluster_topic_analysis',
   'topic_metrics_period',
   'thread_articles',
