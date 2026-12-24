@@ -164,6 +164,12 @@ export interface Config {
   clusterAnalysisOutputTokens: number;
   /** 可选：直接覆盖输入字符预算（调优/小模型兜底） */
   clusterAnalysisInputChars: number | null;
+  /** LIS-WIKI 前台基地址（如 https://wiki.example.com），用于概念索引外链；空则只展示文本 */
+  wikiBaseUrl: string;
+  /** 主题综述导读-概念索引灰度开关（默认关闭） */
+  clusterWikiUiEnabled: boolean;
+  /** 概念投影陈旧判定天数（默认 7 天） */
+  clusterWikiStaleDays: number;
 }
 
 function getConfig(): Config {
@@ -351,6 +357,9 @@ function getConfig(): Config {
     clusterAnalysisInputChars: process.env.CLUSTER_ANALYSIS_INPUT_CHARS
       ? intEnv(process.env.CLUSTER_ANALYSIS_INPUT_CHARS, 24_000, 4_000)
       : null,
+    wikiBaseUrl: process.env.WIKI_BASE_URL || '',
+    clusterWikiUiEnabled: process.env.CLUSTER_WIKI_UI_ENABLED === 'true',
+    clusterWikiStaleDays: intEnv(process.env.CLUSTER_WIKI_STALE_DAYS, 7, 1),
   };
 }
 

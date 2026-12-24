@@ -118,6 +118,8 @@ export interface Bibliometrics {
 
 export interface AnalysisResult {
   overview: string;
+  /** 可选导语（P3）：缺失时前端回退 overview；不改变 overview 契约 */
+  entryLead?: string | null;
   synthesis: AnalysisSynthesis;
   angles: AnalysisAngle[];
   /** 旧字段保留，供现有前端与列表卡读取 */
@@ -141,6 +143,7 @@ export interface AnalysisResult {
 
 export interface PhaseAResult {
   overview: string;
+  entryLead?: string | null;
   synthesis: AnalysisSynthesis;
   angles: AnalysisAngle[];
   trend: AnalysisResult['trend'];
@@ -234,9 +237,11 @@ export function parsePhaseA(raw: Record<string, unknown>, input: SynthesisInput)
   const synthesis = parseSynthesis(raw.synthesis, input);
   const angles = parseAngles(raw.angles, input);
   const overview = optionalText(raw.overview) ?? composeOverview(synthesis);
+  const entryLead = optionalText(raw.entry_lead);
 
   return {
     overview,
+    ...(entryLead ? { entryLead } : {}),
     synthesis,
     angles,
     trend: parseTrend(raw.trend, input.allowedArticleIds),
@@ -392,9 +397,9 @@ function parseRelatedTopics(
     const targetAllowed = new Set(candidate.evidenceArticleIds);
     const allowed = new Set<number>([...input.allowedArticleIds, ...targetAllowed]);
     const ids = filterIds(record.evidence_article_ids, allowed).slice(0, 8);
-    // 关联解释必须同时落在当前主题与邻题的真实证据上，避免只凭主题名泛泛而谈。
-    if (!ids.some((id) => input.allowedArticleIds.has(id))) continue;
-    if (!ids.some((id) => targetAllowed.has(id))) continue;
+    // 关联解释必须同时落在当前主题与邻题的真实证据上，且邻题侧至少有一篇
+    // 不属于当前主题成员（多归属率极高，禁止用同一篇共享文献绕过两侧校验）。
+    if (!hasIndependentTwoSidedEvidence(ids, input.allowedArticleIds, targetAllowed)) continue;
 
     seen.add(topicId);
     out.push({
@@ -453,9 +458,8 @@ function parseGaps(value: unknown, input: ParadigmInput): AnalysisGap[] {
       const targetAllowed = new Set(candidate.evidenceArticleIds);
       const allowed = new Set<number>([...input.allowedArticleIds, ...targetAllowed]);
       const ids = filterIds(record.evidence_article_ids, allowed).slice(0, 8);
-      // 跨主题空白需要两侧证据：当前主题 1 篇 + 邻题代表 1 篇。
-      if (!ids.some((id) => input.allowedArticleIds.has(id))) continue;
-      if (!ids.some((id) => targetAllowed.has(id))) continue;
+      // 跨主题空白需要两侧独立证据：当前主题 1 篇 + 邻题独有代表 1 篇。
+      if (!hasIndependentTwoSidedEvidence(ids, input.allowedArticleIds, targetAllowed)) continue;
 
       out.push({
         gap: truncate(gap, 160),
@@ -485,6 +489,26 @@ function parseGaps(value: unknown, input: ParadigmInput): AnalysisGap[] {
 }
 
 /* ── 证据校验 ── */
+
+/**
+ * 两侧证据独立性校验：
+ *   - 至少 2 个不同文献 ID；
+ *   - 至少 1 个 ID 属于当前主题成员；
+ *   - 邻题侧至少 1 个 ID 属于邻题证据且**不在当前主题成员集合**。
+ * 当前主题与邻题高度多归属（~95%），仅检查“各有一篇”会被同一篇共享文献绕过。
+ */
+function hasIndependentTwoSidedEvidence(
+  ids: readonly number[],
+  currentAllowed: ReadonlySet<number>,
+  targetAllowed: ReadonlySet<number>
+): boolean {
+  if (ids.length < 2) return false;
+  const hasCurrent = ids.some((id) => currentAllowed.has(id));
+  const hasAdjacentExclusive = ids.some(
+    (id) => targetAllowed.has(id) && !currentAllowed.has(id)
+  );
+  return hasCurrent && hasAdjacentExclusive;
+}
 
 function parseEvidenceList(
   value: unknown,
@@ -584,6 +608,7 @@ export function mergeAnalysisResult(
 ): AnalysisResult {
   return {
     overview: phaseA.overview,
+    ...(phaseA.entryLead ? { entryLead: phaseA.entryLead } : {}),
     synthesis: phaseA.synthesis,
     angles: phaseA.angles,
     trend: phaseA.trend,

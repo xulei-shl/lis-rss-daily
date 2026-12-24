@@ -191,3 +191,65 @@ cd /opt/lis-rss-daily
 ```
 
 测试使用临时目录和临时 SQLite 数据库，不会触碰生产库。
+
+## 反向只读概念投影（LIS-WIKI → LIS-RSS）
+
+`sync_from_wiki.py` 把 LIS-WIKI 的概念层投影到 LIS-RSS 的 `rss-tracker.db`
+（`sql/063_add_cluster_wiki_projection.sql` 创建的 `cluster_wiki_*` 表），供主题洞察页
+「概念索引 / 研究张力与空白线索」只读消费。**脚本只读 `lis_wiki.db`，不写入任何 Wiki 表**。
+
+投影规则：
+
+- 只取 `concepts.status = 'active'`；merged 提及沿 `merged_into_id` 解析到 active 目标后保留；
+- `global_mention_count` 统一使用**映射后全库 distinct article 数**（与主题内 local 篇数同源）；
+- 关系只投影至少 1 条 `quote_verified = 1` 证据的边，证据只投影已验证行；
+- 展示侧再按主题做「核心 local>=2 / 连接 global>=2 且 local=1」分层与异常关系展示门（`TENSION / CONTRADICTS / REVEALS_GAP`）；
+- 源库指纹包含表行数、更新时间与内容哈希（引文原地改写也会触发重写）；指纹一致且目标行数一致时跳过写入；
+- 若 `sync_jobs` 存在未完成 job，或 `<WIKI_DB_PATH 所在目录>/.pipeline.lock` 当前被流水线进程持有（非阻塞探测文件锁；锁文件本身可能常驻），跳过本轮写入并保留上一版；
+- 写入在单事务内全量原子替换；失败回滚并保留上一版投影、`synced_at` 与 `source_db_fingerprint`，同时在 `cluster_wiki_sync_meta` 记录 `status='failed'`、`last_attempt_at`、`last_error`（不改写旧投影）。
+
+配置项（沿用 `scripts/lis-wiki/.env`）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `WIKI_DB_PATH` | LIS-WIKI 源库（只读打开） |
+| `LIS_RSS_DB_PATH` | LIS-RSS 目标库（只写 `cluster_wiki_*`） |
+| `SYNC_FROM_WIKI_ENABLED` | 反向投影总开关，默认 `true` |
+| `SYNC_FROM_WIKI_LOCK_PATH` | 反向投影独立文件锁，默认 `scripts/lis-wiki/.sync-from-wiki.lock` |
+| `WIKI_PIPELINE_LOCK_PATH` | Wiki 流水线锁文件，默认 `wiki_db.parent/.pipeline.lock` |
+
+执行：
+
+```bash
+cd /opt/lis-rss-daily/scripts/lis-wiki
+# 只读预演（不写库、不建锁）
+/opt/lis-rss-daily/lis-rss/bin/python sync_from_wiki.py --dry-run
+# 正式同步（失败退出码非 0，并写入失败状态）
+/opt/lis-rss-daily/lis-rss/bin/python sync_from_wiki.py
+# 强制重写（忽略源库指纹，仍需通过流水线运行中检查）
+/opt/lis-rss-daily/lis-rss/bin/python sync_from_wiki.py --force
+```
+
+对账输出 `stats_json` 包含 active/merged 概念、全库复现概念（映射后与 Wiki 上报两套口径及差异数）、映射后 mention 对、merged 恢复数、已验证边/证据、语料覆盖、`article_tasks` 状态分布与对账提示；结构性不一致会直接失败，数据变化类差异只记录提示。
+
+失败状态可查询：
+
+```sql
+SELECT status, synced_at, last_attempt_at, last_error, wiki_sync_job_id
+FROM cluster_wiki_sync_meta WHERE id = 1;
+```
+
+建议 cron（Wiki 流水线 04:00 启动，通常 30 分钟内完成；排在 05:30 之后并每 6 小时兜底一次，与 `sync_to_wiki.py` 独立锁）：
+
+```cron
+30 5,11,17,23 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_from_wiki.py >> sync-from-wiki.log 2>&1
+```
+
+> 部署顺序：先 `pnpm run db:migrate`（063 建表/升级失败状态列 + 064 埋点表），再打开 `CLUSTER_WIKI_UI_ENABLED` 与 `WIKI_BASE_URL`（LIS-RSS `.env`），最后配置上述 cron。
+
+测试：
+
+```bash
+python -m pytest scripts/lis-wiki/tests/test_sync_from_wiki.py -q
+```
+

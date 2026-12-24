@@ -5,7 +5,7 @@
 import { buildArticleIndex, escapeHtml, bindGapEvidenceToggle } from './utils.js';
 import { renderHeader } from './header.js';
 import { renderTopRunLogs } from './run-logs.js';
-import { renderSummary, renderReviews, renderInsights, renderConsensusDualView, bindSynthesisEvents } from './tab-synthesis.js';
+import { renderSummary, renderReviews, renderInsights, bindSynthesisEvents } from './tab-synthesis.js';
 import { renderAngles, renderLoose } from './tab-evolution.js';
 import { renderMatrix, renderGaps, renderAdjacent } from './tab-matrix.js';
 import { renderTrend } from './tab-trends.js';
@@ -66,10 +66,9 @@ function renderPage(root, detail) {
 
   // Tab 1: 综述与洞察
   const synthesisContent =
-    renderSummary(detail) +
+    renderSummary(detail, articleIndex) +
     renderReviews(detail, articleIndex) +
-    renderInsights(detail) +
-    renderConsensusDualView(detail);
+    renderInsights(detail);
   parts.push(
     '<div class="cluster-tab-panel" id="panel-synthesis" role="tabpanel" aria-labelledby="tab-synthesis" hidden>' +
       wrapWithTocLayout('synthesis', synthesisContent, buildSynthesisToc(detail)) +
@@ -122,7 +121,7 @@ function renderPage(root, detail) {
   initRunLogsToggle(root);
 
   // 绑定综述折叠展开交互
-  bindSynthesisEvents(root);
+  bindSynthesisEvents(root, detail);
 
   // 绑定研究空白依据文献清单展开/收起交互
   bindGapEvidenceToggle(root);

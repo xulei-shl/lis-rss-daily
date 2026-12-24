@@ -48,6 +48,59 @@ export const GAP_SCOPE_LABELS = {
   topic: '主题级'
 };
 
+export const ENTRY_FULL_MIN_ARTICLES = 8;
+export const ENTRY_ANALYSIS_MIN_ARTICLES = 6;
+
+/**
+ * 主题综述导读分层：
+ *   - full：完整入口（分析可用且 >= 8 篇）
+ *   - concise：简版事实卡（6–7 篇，或分析缺失但已有基础统计）
+ *   - insufficient：样本不足卡（insufficient_data 或 < 6 篇）
+ */
+export function getTopicEntryTier(detail) {
+  if (!detail) return 'insufficient';
+  const linked = Number(detail.linkedCount || 0);
+  if (detail.analysisStatus === 'insufficient_data') return 'insufficient';
+  const analysis = detail.analysis;
+  const hasNarrative = Boolean(
+    analysis &&
+      (analysis.overview ||
+        analysis.entryLead ||
+        analysis.synthesis ||
+        (analysis.trend && analysis.trend.summary) ||
+        analysis.historySummary)
+  );
+  if (detail.analysisStatus === 'ok') {
+    if (linked < ENTRY_ANALYSIS_MIN_ARTICLES) return 'insufficient';
+    if (linked < ENTRY_FULL_MIN_ARTICLES) return 'concise';
+    return hasNarrative ? 'full' : 'concise';
+  }
+  if (hasNarrative && linked >= ENTRY_FULL_MIN_ARTICLES) return 'full';
+  return linked < ENTRY_ANALYSIS_MIN_ARTICLES ? 'insufficient' : 'concise';
+}
+
+/** 上报匿名阅读埋点；失败静默，不影响阅读与跳转 */
+export function sendUiEvent(slug, payload) {
+  try {
+    if (!slug || typeof fetch !== 'function') return;
+    const url = '/api/cluster-topics/' + encodeURIComponent(slug) + '/ui-events';
+    const body = JSON.stringify(payload || {});
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && typeof Blob === 'function') {
+      const blob = new Blob([body], { type: 'application/json' });
+      if (navigator.sendBeacon(url, blob)) return;
+    }
+    fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true
+    }).catch(() => {});
+  } catch (err) {
+    // 埋点失败不影响主流程
+  }
+}
+
 export function buildArticleIndex(detail) {
   const index = {};
   (detail.angles || []).forEach((angle) => {

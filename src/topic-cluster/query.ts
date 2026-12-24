@@ -64,6 +64,21 @@ import { listActiveGapsByTopic } from './repo/gaps.js';
 import { dedupeGaps } from './service/gap-reconcile.js';
 import type { DeepReview } from './llm/review.js';
 import type { InsightReport } from './llm/insight.js';
+import {
+  loadTopicWikiView,
+  type TopicConceptItem,
+  type TopicConceptRelationItem,
+  type TopicConceptCoverage,
+} from './wiki-projection.js';
+
+export type {
+  TopicConceptItem,
+  TopicConceptRelationEndpoint,
+  TopicConceptRelationEvidence,
+  TopicConceptRelationItem,
+  TopicConceptCoverage,
+  TopicWikiView,
+} from './wiki-projection.js';
 
 export type TopicSort = 'recent' | 'size' | 'name';
 
@@ -373,6 +388,14 @@ export interface TopicDetail {
   evidenceArticles?: Array<{ id: number; title: string; url: string | null }>;
   /** 历史版本文件（最新在前） */
   documents: TopicDocumentItem[];
+  /** 概念索引（仅当 LIS-WIKI 只读投影存在时返回） */
+  concepts?: TopicConceptItem[];
+  /** 研究张力与空白线索（异常关系，最多 2 条） */
+  conceptRelations?: TopicConceptRelationItem[];
+  /** 概念覆盖与投影同步状态 */
+  conceptCoverage?: TopicConceptCoverage;
+  /** 概念索引灰度开关：前端/导出器据此决定是否渲染 ③ */
+  wikiConceptsEnabled: boolean;
 }
 
 /** 主题详情（slug 或数字 id） */
@@ -443,7 +466,15 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
       ...adjacentEvidenceIds,
     ]),
   ];
-  const briefs = await getArticleBriefs(allNeededArticleIds);
+  const [briefs, wikiView] = await Promise.all([
+    getArticleBriefs(allNeededArticleIds),
+    loadTopicWikiView({
+      topicId: topic.id,
+      topicSlug: topic.slug,
+      setVersion: topic.set_version,
+      memberArticleIds: members.map((member) => member.articleId),
+    }),
+  ]);
   const adjacent: AdjacentTopic[] = adjacentBase.map((item) => ({
     id: item.id,
     slug: item.slug,
@@ -636,6 +667,14 @@ export async function getTopicDetail(slugOrId: string): Promise<TopicDetail | nu
       sizeBytes: row.size_bytes,
       createdAt: row.created_at,
     })),
+    ...(wikiView
+      ? {
+          concepts: wikiView.concepts,
+          conceptRelations: wikiView.conceptRelations,
+          conceptCoverage: wikiView.conceptCoverage,
+        }
+      : {}),
+    wikiConceptsEnabled: appConfig.clusterWikiUiEnabled,
   };
 }
 
@@ -1257,6 +1296,9 @@ function parseAnalysis(raw: string | null | undefined): AnalysisResult | null {
     return {
       ...base,
       overview: typeof parsed.overview === 'string' ? parsed.overview : '',
+      ...(typeof parsed.entryLead === 'string' && parsed.entryLead.trim()
+        ? { entryLead: parsed.entryLead }
+        : {}),
       synthesis: parsed.synthesis ?? base.synthesis,
       angles: Array.isArray(parsed.angles) ? parsed.angles : [],
       trend: parsed.trend ?? base.trend,

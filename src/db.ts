@@ -70,6 +70,12 @@ export interface DatabaseTable {
   cluster_topic_gaps: ClusterTopicGapsTable;
   cluster_insight_reports: ClusterInsightReportsTable;
   cluster_topic_documents: ClusterTopicDocumentsTable;
+  cluster_wiki_concepts: ClusterWikiConceptsTable;
+  cluster_wiki_mentions: ClusterWikiMentionsTable;
+  cluster_wiki_relations: ClusterWikiRelationsTable;
+  cluster_wiki_relation_evidences: ClusterWikiRelationEvidencesTable;
+  cluster_wiki_sync_meta: ClusterWikiSyncMetaTable;
+  cluster_ui_events: ClusterUiEventsTable;
 }
 
 export interface UsersTable {
@@ -765,6 +771,63 @@ export interface ClusterTopicDocumentsTable {
   filename: string;
   size_bytes: number;
   content_hash: string;
+  created_at: string;
+}
+
+/** LIS-WIKI 概念层只读投影（sql/063，由 sync_from_wiki.py 全量原子刷新） */
+export interface ClusterWikiConceptsTable {
+  concept_id: string;
+  slug: string;
+  canonical_name: string;
+  short_definition: string;
+  category: string | null;
+  global_mention_count: number;
+  updated_at: string | null;
+}
+
+export interface ClusterWikiMentionsTable {
+  concept_id: string;
+  article_id: number;
+}
+
+export interface ClusterWikiRelationsTable {
+  edge_id: string;
+  source_concept_id: string;
+  target_concept_id: string;
+  relation_type: string;
+  updated_at: string | null;
+}
+
+export interface ClusterWikiRelationEvidencesTable {
+  edge_id: string;
+  article_id: number;
+  quote: string;
+}
+
+export interface ClusterWikiSyncMetaTable {
+  id: number;
+  source_db_fingerprint: string;
+  wiki_sync_job_id: number | null;
+  wiki_updated_at: string | null;
+  synced_at: string;
+  stats_json: string;
+  status: 'ok' | 'failed';
+  last_attempt_at: string | null;
+  last_error: string | null;
+}
+
+/** 主题洞察页最小阅读埋点（sql/064，仅匿名聚合维度） */
+export interface ClusterUiEventsTable {
+  id: Generated<number>;
+  topic_id: number;
+  event_name: string;
+  article_id: number | null;
+  concept_id: string | null;
+  tier: string | null;
+  edge_id: string | null;
+  target: string | null;
+  source: string | null;
+  expanded: number | null;
   created_at: string;
 }
 

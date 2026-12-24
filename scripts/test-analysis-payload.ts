@@ -375,6 +375,8 @@ check('阶段 B 校验相关主题关系与跨主题空白的两侧证据', () =
   const phaseA = parsePhaseA({ synthesis: {}, angles: [] }, contractInput);
   const input: ParadigmInput = {
     ...contractInput,
+    // 当前主题成员 {1}；邻题代表 {2}：两侧证据必须相互独立
+    allowedArticleIds: new Set([1]),
     synthesis: phaseA.synthesis,
     relatedTopics: [
       {
@@ -465,6 +467,36 @@ check('阶段 B 校验相关主题关系与跨主题空白的两侧证据', () =
   assert.equal(result.gaps[0].adjacentTopicId, 2);
   assert.equal(result.gaps[0].adjacentTopicName, '邻近主题');
   assert.deepEqual(result.gaps[0].evidenceArticleIds, [1, 2]);
+
+  // 多归属共享文献绕过：当前成员 {1,2}，邻题唯一代表 2 也在当前成员中，应拒绝
+  const sharedInput: ParadigmInput = {
+    ...input,
+    allowedArticleIds: new Set([1, 2]),
+  };
+  const sharedResult = parsePhaseB(
+    {
+      related_topics: [
+        {
+          topic_id: 2,
+          relation_type: 'conceptual_bridge',
+          reason: '同一篇共享文献不能同时充当两侧独立证据。',
+          evidence_article_ids: [1, 2],
+        },
+      ],
+      gaps: [
+        {
+          gap: '共享文献不能同时充当两侧独立证据。',
+          basis: 'cross_topic_gap',
+          adjacent_topic_id: 2,
+          evidence_article_ids: [1, 2],
+          evidence_scope: 'adjacent',
+        },
+      ],
+    },
+    sharedInput
+  );
+  assert.equal(sharedResult.relatedTopics.length, 0);
+  assert.equal(sharedResult.gaps.length, 0);
 });
 
 check('大上下文预算会放大证据与步骤，但不超预算', () => {

@@ -285,6 +285,31 @@ export async function updateGapMaturities(
   });
 }
 
+/**
+ * 微主题整合：把其他空白上指向被吸收主题的 adjacent_topic_id / name 改写到吸收方，
+ * 避免合并后跨主题空白出现死链。
+ */
+export async function remapAdjacentTopicReferences(
+  oldTopicId: number,
+  targetTopicId: number
+): Promise<void> {
+  if (oldTopicId === targetTopicId) return;
+  const db = getDb();
+  const target = await db
+    .selectFrom('cluster_topics')
+    .select(['name'])
+    .where('id', '=', targetTopicId)
+    .executeTakeFirst();
+  await db
+    .updateTable('cluster_topic_gaps')
+    .set({
+      adjacent_topic_id: targetTopicId,
+      ...(target ? { adjacent_topic_name: target.name } : {}),
+    })
+    .where('adjacent_topic_id', '=', oldTopicId)
+    .execute();
+}
+
 /** 微主题整合：空白改挂到吸收方，旧行保留为 superseded */
 export async function remapGapsToTopic(oldTopicId: number, targetTopicId: number): Promise<void> {
   const db = getDb();

@@ -473,3 +473,527 @@
   line-height: 1.2;
   color: var(--text-tertiary);
 }
+
+/* ==========================================================================
+   主题综述导读：3 区块入口卡 + 折叠概念索引
+   ========================================================================== */
+.cluster-entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.cluster-entry-block {
+  min-width: 0;
+}
+
+.cluster-entry-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.cluster-entry-block-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cluster-entry-lead-block {
+  min-width: 0;
+}
+
+.cluster-entry-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-left: 2px solid var(--cluster-blue-border, var(--border));
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+  border-radius: 0 var(--radius-sm, 6px) var(--radius-sm, 6px) 0;
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.cluster-entry-history-label {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.cluster-entry-history-text {
+  overflow-wrap: anywhere;
+}
+
+.cluster-entry-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 2px 0 10px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.cluster-entry-fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.cluster-entry-fact strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.cluster-entry-readfirst {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.cluster-entry-readfirst-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cluster-entry-anchors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: var(--text-xs);
+}
+
+.cluster-entry-anchor {
+  color: var(--cluster-blue);
+  text-decoration: none;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cluster-entry-anchor:hover {
+  text-decoration: underline;
+}
+
+.cluster-entry-consensus {
+  padding-top: 2px;
+}
+
+.cluster-entry-consensus-list {
+  gap: 12px;
+}
+
+.cluster-entry-consensus-item {
+  min-width: 0;
+}
+
+.cluster-entry-consensus-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cluster-entry-cite-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cluster-entry-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.cluster-entry-quote {
+  margin: 0;
+  padding: 4px 8px;
+  border-left: 2px solid var(--cluster-blue-border, var(--border));
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cluster-entry-insufficient-tag {
+  white-space: nowrap;
+}
+
+.cluster-entry-concise,
+.cluster-entry-insufficient {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+  min-width: 0;
+}
+
+.cluster-entry-concise-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cluster-entry-concise-name {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cluster-entry-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cluster-entry-latest-review {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+  color: var(--cluster-blue);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.cluster-entry-latest-review:hover {
+  text-decoration: underline;
+}
+
+.cluster-entry-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  color: var(--text-tertiary);
+}
+
+.cluster-entry-insufficient-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cluster-entry-insufficient-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.cluster-entry-notice {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+
+.cluster-entry-notice-warn {
+  border-color: var(--cluster-amber-border, #f0d58c);
+  background: var(--cluster-amber-tint, #fff8e6);
+  color: var(--cluster-amber, #8a5a00);
+}
+
+/* ── 折叠概念索引 ── */
+.cluster-concept-index {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-surface, #fff);
+  overflow: hidden;
+}
+
+.cluster-concept-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  background: var(--bg-surface, #fff);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.cluster-concept-summary::-webkit-details-marker,
+.cluster-concept-summary::marker {
+  display: none;
+}
+
+.cluster-concept-summary:hover {
+  background: var(--bg-subtle);
+}
+
+.cluster-concept-summary-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cluster-concept-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cluster-concept-index[open] > .cluster-concept-summary {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+}
+
+.cluster-concept-index[open] .hint-collapsed {
+  display: none;
+}
+
+.cluster-concept-index:not([open]) .hint-expanded {
+  display: none;
+}
+
+.cluster-concept-body {
+  padding: 12px;
+  min-width: 0;
+}
+
+.cluster-concept-section {
+  margin-bottom: 14px;
+  min-width: 0;
+}
+
+.cluster-concept-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cluster-concept-section-hint {
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.cluster-concept-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cluster-concept-item {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+  min-width: 0;
+}
+
+.cluster-concept-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cluster-concept-link {
+  color: var(--cluster-blue);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.cluster-concept-link:hover {
+  text-decoration: underline;
+}
+
+.cluster-concept-name {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cluster-concept-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cluster-concept-def {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cluster-concept-footer {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* ── 研究张力与空白线索卡片 ── */
+.cluster-relation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cluster-relation-card {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface, #fff);
+  min-width: 0;
+}
+
+.cluster-relation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.cluster-relation-type {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--cluster-red-tint, #fdecec);
+  color: var(--cluster-red, #b42318);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cluster-relation-endpoints {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cluster-relation-arrow {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.cluster-relation-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cluster-relation-defs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cluster-relation-def-name {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.cluster-relation-evidences {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cluster-relation-evidence-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cluster-relation-quote {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 3px 7px;
+  border-left: 2px solid var(--cluster-blue-border, var(--border));
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .cluster-entry-facts,
+  .cluster-entry-anchors {
+    gap: 4px 10px;
+  }
+
+  .cluster-entry-anchor {
+    white-space: normal;
+  }
+
+  .cluster-concept-count,
+  .cluster-relation-count {
+    margin-left: 0;
+    white-space: normal;
+  }
+
+  .cluster-concept-body {
+    padding: 10px;
+  }
+
+  .cluster-relation-quote {
+    flex-basis: 100%;
+  }
+}

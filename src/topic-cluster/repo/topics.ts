@@ -124,12 +124,27 @@ export async function markStaleTopicsDirty(
     .filter((id) => Number.isInteger(id) && id > 0);
   if (staleIds.length === 0) return 0;
 
+  // 每月最多重新置脏一次：同一自然月内已完成分析的沉睡主题不再占用队列，
+  // 避免持续停滞主题每周清空 is_dirty 后又被重新标记，挤占新文章脏主题名额。
+  const analyzedRows = await getDb()
+    .selectFrom('cluster_topic_analysis')
+    .select(['topic_id', 'analyzed_at'])
+    .where('topic_id', 'in', staleIds)
+    .execute();
+  const analyzedThisMonth = new Set(
+    analyzedRows
+      .filter((row) => String(row.analyzed_at ?? '').slice(0, 7) >= nowPeriod)
+      .map((row) => Number(row.topic_id))
+  );
+  const toMark = staleIds.filter((id) => !analyzedThisMonth.has(id));
+  if (toMark.length === 0) return 0;
+
   await getDb()
     .updateTable('cluster_topics')
     .set({ is_dirty: 1, updated_at: now.toISOString() })
-    .where('id', 'in', staleIds)
+    .where('id', 'in', toMark)
     .execute();
-  return staleIds.length;
+  return toMark.length;
 }
 
 /** 待重算多维分析的主题 */

@@ -22,6 +22,10 @@ import {
 } from '../../topic-cluster/query.js';
 import { deleteTopicDocument, getTopicDocumentById } from '../../topic-cluster/repo/documents.js';
 import {
+  insertClusterUiEvent,
+  isClusterUiEventName,
+} from '../../topic-cluster/repo/ui-events.js';
+import {
   formatDocumentVersion,
   generateTopicDocument,
   getTopicDocumentFilePath,
@@ -77,6 +81,39 @@ router.get('/cluster-topics/:slugOrId', async (req: any, res: express.Response) 
     const message = error instanceof Error ? error.message : String(error);
     log.error({ error: message }, '读取主题详情失败');
     res.status(500).json({ error: '读取主题详情失败' });
+  }
+});
+
+/** 最小阅读埋点：匿名聚合事件，不接受自由文本 */
+router.post('/cluster-topics/:slugOrId/ui-events', async (req: any, res: express.Response) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (!isClusterUiEventName(body.event)) {
+      res.status(400).json({ error: '不支持的事件类型' });
+      return;
+    }
+    const topic = await resolveTopic(String(req.params.slugOrId));
+    if (!topic) {
+      res.status(404).json({ error: '主题不存在或已归档' });
+      return;
+    }
+    const articleIdRaw = Number(body.articleId);
+    await insertClusterUiEvent({
+      topicId: topic.id,
+      eventName: body.event,
+      articleId: Number.isInteger(articleIdRaw) && articleIdRaw > 0 ? articleIdRaw : null,
+      conceptId: typeof body.conceptId === 'string' ? body.conceptId : null,
+      tier: typeof body.tier === 'string' ? body.tier : null,
+      edgeId: typeof body.edgeId === 'string' ? body.edgeId : null,
+      target: typeof body.target === 'string' ? body.target : null,
+      source: typeof body.source === 'string' ? body.source : null,
+      expanded: typeof body.expanded === 'boolean' ? body.expanded : null,
+    });
+    res.status(204).end();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log.warn({ error: message }, '记录主题阅读埋点事件失败');
+    res.status(500).json({ error: '记录事件失败' });
   }
 });
 

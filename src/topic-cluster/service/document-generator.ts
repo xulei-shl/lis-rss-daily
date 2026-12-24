@@ -28,7 +28,7 @@ import { renderClusterDocumentHtml } from '../document-renderer.js';
 const log = logger.child({ module: 'topic-cluster/document-generator' });
 
 // 渲染模板版本：模板/样式变化时递增，使旧文件在下次生成时被新版本取代。
-const DOCUMENT_RENDERER_VERSION = 4;
+const DOCUMENT_RENDERER_VERSION = 5;
 
 // 每个主题最多保留的历史版本数；超出部分在下次生成新版本时自动清理。
 const MAX_DOCUMENTS_PER_TOPIC = 10;
@@ -226,6 +226,17 @@ function computeContentHash(detail: TopicDetail): string {
     reviews: detail.reviews,
     insights: detail.insights,
     evidenceArticles: detail.evidenceArticles,
+    wikiConceptsEnabled: detail.wikiConceptsEnabled,
+    concepts: detail.concepts,
+    conceptRelations: detail.conceptRelations,
+    conceptCoverage: detail.conceptCoverage
+      ? {
+          coveredArticles: detail.conceptCoverage.coveredArticles,
+          linkedArticles: detail.conceptCoverage.linkedArticles,
+          syncStatus: detail.conceptCoverage.syncStatus,
+          isStale: detail.conceptCoverage.isStale,
+        }
+      : null,
   };
   return createHash('sha256').update(JSON.stringify(content)).digest('hex');
 }

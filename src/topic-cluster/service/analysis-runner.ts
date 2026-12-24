@@ -174,13 +174,7 @@ export async function runTopicAnalysis(
     representativeIds: threadArticleRows
       .filter((row) => row.is_representative === 1)
       .map((row) => row.article_id),
-    relatedTopicSignature: relatedTopics.map(
-      (topic) =>
-        `${topic.topicId}:${topic.score.toFixed(4)}:${topic.name}:${topic.keywords.join(',')}:` +
-        topic.evidence
-          .map((item) => `${item.articleId}:${item.method}:${item.studyObject}:${item.coreFinding}`)
-          .join('.')
-    ),
+    relatedTopicSignature: buildRelatedTopicSignature(packedB.relatedTopics),
   });
 
   if (!options.force && previous && previous.input_hash === inputHash) {
@@ -517,6 +511,32 @@ async function markFailed(
 }
 
 /* ── 输入指纹与回填 ── */
+
+/**
+ * 邻题签名：只纳入实际进入阶段 B Prompt 的候选与稳定证据内容。
+ * 不纳入 score / focusSimilarity 等随全库质心漂移的展示分数（P1-02/P3-03）。
+ */
+export function buildRelatedTopicSignature(
+  topics: ReadonlyArray<{
+    topicId: number;
+    name: string;
+    keywords: readonly string[];
+    evidence: ReadonlyArray<{
+      articleId: number;
+      method: string;
+      studyObject: string;
+      coreFinding: string;
+    }>;
+  }>
+): string[] {
+  return topics.map(
+    (topic) =>
+      `${topic.topicId}:${topic.name}:${topic.keywords.join(',')}:` +
+      topic.evidence
+        .map((item) => `${item.articleId}:${item.method}:${item.studyObject}:${item.coreFinding}`)
+        .join('.')
+  );
+}
 
 export function computeInputHash(input: {
   topicId: number;

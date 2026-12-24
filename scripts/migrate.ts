@@ -1281,6 +1281,52 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
 	    continue;
 	  }
 
+	  // ============================================================
+	  // 063: LIS-WIKI 概念层只读投影表
+	  // ============================================================
+	  if (file === '063_add_cluster_wiki_projection.sql') {
+	    const projectionTables = [
+	      'cluster_wiki_concepts',
+	      'cluster_wiki_mentions',
+	      'cluster_wiki_relations',
+	      'cluster_wiki_relation_evidences',
+	      'cluster_wiki_sync_meta',
+	    ];
+	    if (projectionTables.every((table) => hasTable(db, table))) {
+	      let upgraded = false;
+	      if (!hasColumn(db, 'cluster_wiki_sync_meta', 'last_attempt_at')) {
+	        db.exec('ALTER TABLE cluster_wiki_sync_meta ADD COLUMN last_attempt_at TEXT');
+	        upgraded = true;
+	      }
+	      if (!hasColumn(db, 'cluster_wiki_sync_meta', 'last_error')) {
+	        db.exec('ALTER TABLE cluster_wiki_sync_meta ADD COLUMN last_error TEXT');
+	        upgraded = true;
+	      }
+	      console.log(
+	        upgraded
+	          ? '      → Upgraded cluster_wiki_sync_meta failure observability columns'
+	          : '      → Skipped (cluster_wiki_* projection tables already present)'
+	      );
+	    } else {
+	      db.exec(fs.readFileSync(fullPath, 'utf-8'));
+	      console.log('      → Added cluster_wiki_* projection tables');
+	    }
+	    continue;
+	  }
+
+	  // ============================================================
+	  // 064: 主题洞察页最小阅读埋点事件表
+	  // ============================================================
+	  if (file === '064_add_cluster_ui_events.sql') {
+	    if (hasTable(db, 'cluster_ui_events')) {
+	      console.log('      → Skipped (cluster_ui_events already exists)');
+	    } else {
+	      db.exec(fs.readFileSync(fullPath, 'utf-8'));
+	      console.log('      → Created cluster_ui_events table');
+	    }
+	    continue;
+	  }
+
 	  // 其他迁移脚本已包含在 001_init.sql 中
 	  console.log('      → Skipped (included in 001_init.sql)');
     }

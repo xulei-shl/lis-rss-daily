@@ -16,7 +16,6 @@ import {
   renderSummary,
   renderReviews,
   renderInsights,
-  renderConsensusDualView,
 } from '../public/js/cluster-detail/tab-synthesis.js';
 import { renderAngles, renderLoose } from '../public/js/cluster-detail/tab-evolution.js';
 import { renderMatrix, renderGaps, renderAdjacent } from '../public/js/cluster-detail/tab-matrix.js';
@@ -121,10 +120,9 @@ export function renderClusterDocumentHtml(detail, meta) {
   const articleIndex = buildArticleIndex(detail);
 
   const synthesis =
-    renderSummary(detail) +
+    renderSummary(detail, articleIndex) +
     renderReviews(detail, articleIndex) +
-    renderInsights(detail) +
-    renderConsensusDualView(detail);
+    renderInsights(detail);
 
   const evolution = renderAngles(detail, articleIndex) + renderLoose(detail);
 

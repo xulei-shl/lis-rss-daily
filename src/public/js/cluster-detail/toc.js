@@ -3,7 +3,7 @@
 // 支持：桌面端右侧吸顶目录轨 + 移动端顶部折叠目录
 // ============================================
 
-import { escapeHtml } from './utils.js';
+import { escapeHtml, getTopicEntryTier } from './utils.js';
 
 /**
  * 构建 Tab 1（综述与洞察）章节目录结构
@@ -13,27 +13,21 @@ export function buildSynthesisToc(detail) {
 
   const groups = [];
   const analysis = detail.analysis;
-  const hasSummary = Boolean(
-    analysis &&
-      (analysis.overview ||
-        (analysis.trend && analysis.trend.summary) ||
-        analysis.historySummary)
-  );
+  const tier = getTopicEntryTier(detail);
+  const summaryMeta = tier === 'insufficient' ? '样本不足' : tier === 'concise' ? '简版' : '';
 
-  if (hasSummary) {
-    groups.push({
-      title: '导读',
-      count: null,
-      items: [
-        {
-          id: 'cluster-summary-dossier',
-          label: '主题综述导读',
-          meta: '',
-          indexLabel: ''
-        }
-      ]
-    });
-  }
+  groups.push({
+    title: '导读',
+    count: null,
+    items: [
+      {
+        id: 'cluster-summary-dossier',
+        label: '主题综述导读',
+        meta: summaryMeta,
+        indexLabel: ''
+      }
+    ]
+  });
 
   const reviews = detail.reviews || [];
   if (reviews.length > 0) {
@@ -65,7 +59,7 @@ export function buildSynthesisToc(detail) {
 
   const consensusCount = analysis && Array.isArray(analysis.consensus) ? analysis.consensus.length : 0;
   const controversyCount = analysis && Array.isArray(analysis.controversies) ? analysis.controversies.length : 0;
-  if (consensusCount > 0 || controversyCount > 0) {
+  if (tier !== 'insufficient' && (consensusCount > 0 || controversyCount > 0)) {
     groups.push({
       title: '收敛与分歧',
       count: null,
@@ -74,6 +68,31 @@ export function buildSynthesisToc(detail) {
           id: 'cluster-consensus-section',
           label: '学术共识与边界分歧',
           meta: consensusCount + controversyCount + ' 条',
+          indexLabel: ''
+        }
+      ]
+    });
+  }
+
+  const concepts = tier === 'full' && detail.wikiConceptsEnabled !== false && Array.isArray(detail.concepts)
+    ? detail.concepts
+    : [];
+  const conceptCoreCount = concepts.filter((item) => item && item.tier === 'core').length;
+  const conceptConnectorCount = concepts.filter((item) => item && item.tier === 'connector').length;
+  if (
+    tier === 'full' &&
+    detail.wikiConceptsEnabled !== false &&
+    detail.conceptCoverage &&
+    (conceptCoreCount > 0 || conceptConnectorCount > 0)
+  ) {
+    groups.push({
+      title: '概念索引',
+      count: null,
+      items: [
+        {
+          id: 'cluster-concept-index',
+          label: '概念索引',
+          meta: '核心 ' + conceptCoreCount + ' · 连接 ' + conceptConnectorCount,
           indexLabel: ''
         }
       ]

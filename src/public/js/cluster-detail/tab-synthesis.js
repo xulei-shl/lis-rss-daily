@@ -6,54 +6,523 @@
 import {
   escapeHtml,
   formatDateTime,
+  formatMonth,
+  formatDate,
   renderInlineNoticeChip,
   countInsufficientReviewSections,
+  getTopicEntryTier,
+  sendUiEvent,
+  ENTRY_FULL_MIN_ARTICLES,
+  ENTRY_ANALYSIS_MIN_ARTICLES,
   GAP_STATE_LABELS,
   GAP_SCOPE_LABELS,
   BASIS_LABELS
 } from './utils.js';
 
-export function renderSummary(detail) {
-  const analysis = detail.analysis;
-  if (!analysis) return '';
-  const blocks = [];
+function truncatePlainText(value, maxLength) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (text.length <= maxLength) return text;
+  return text.slice(0, maxLength) + '…';
+}
 
-  if (analysis.overview) {
-    blocks.push('<div class="cluster-overview-prose">' + escapeHtml(analysis.overview) + '</div>');
+function safeHttpUrl(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+}
+
+function renderEntryCitation(id, articleIndex, eventAttrs) {
+  const num = Number(id);
+  if (!Number.isInteger(num) || num <= 0) return '';
+  const article = articleIndex && articleIndex[num];
+  const title = article && article.title ? article.title : '#' + num;
+  return (
+    '<a class="cluster-cite-pill cluster-entry-cite" href="/articles/' + num +
+    '" target="_blank" rel="noopener" title="' + escapeHtml(title) + '" ' +
+    (eventAttrs || '') + ' data-article-id="' + num + '">' +
+      '<span class="cite-hash">#</span>' + num +
+    '</a>'
+  );
+}
+
+function collectConsensusEvidence(detail, kind) {
+  const analysis = (detail && detail.analysis) || {};
+  const synthesis = analysis.synthesis || {};
+  const evidenceList = kind === 'consensus' ? synthesis.consensus : synthesis.controversies;
+  if (Array.isArray(evidenceList) && evidenceList.length > 0) {
+    return evidenceList
+      .map((item) => {
+        const ids = item && Array.isArray(item.basisArticleIds)
+          ? item.basisArticleIds
+          : item && Array.isArray(item.basis_article_ids)
+            ? item.basis_article_ids
+            : [];
+        return {
+          text: item && item.text ? String(item.text) : '',
+          basisArticleIds: ids,
+          quotes: item && Array.isArray(item.quotes)
+            ? item.quotes.filter((quote) => typeof quote === 'string' && quote.trim())
+            : [],
+          insufficient: Boolean(item && item.insufficient),
+          source: kind
+        };
+      })
+      .filter((item) => item.text);
   }
-  if (analysis.trend && analysis.trend.summary) {
-    blocks.push(
-      '<div class="cluster-editorial-callout">' +
-        '<div class="callout-head">' +
-          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>' +
-          '<span class="callout-label">演变动向研判</span>' +
-        '</div>' +
-        '<div class="callout-text">' + escapeHtml(analysis.trend.summary) + '</div>' +
-      '</div>'
-    );
+  const fallback = kind === 'consensus' ? analysis.consensus : analysis.controversies;
+  if (!Array.isArray(fallback)) return [];
+  return fallback
+    .filter((text) => typeof text === 'string' && text.trim())
+    .map((text) => ({
+      text,
+      basisArticleIds: [],
+      quotes: [],
+      insufficient: false,
+      source: kind
+    }));
+}
+
+function renderConsensusList(items, emptyText, articleIndex) {
+  if (!items || items.length === 0) {
+    return '<div class="cluster-empty-inline">' + escapeHtml(emptyText) + '</div>';
   }
-  if (analysis.historySummary) {
-    blocks.push(
-      '<div class="cluster-history-prose">' +
-        '<span class="cluster-history-label">溯源考证：</span>' +
-        escapeHtml(analysis.historySummary) +
-      '</div>'
-    );
-  }
-  if (blocks.length === 0) return '';
+  return (
+    '<ul class="cluster-ledger-list cluster-entry-consensus-list">' +
+      items
+        .map((item) => {
+          const cites = (item.basisArticleIds || [])
+            .map((id) =>
+              renderEntryCitation(
+                id,
+                articleIndex,
+                'data-entry-event="entry_citation_click" data-source="' + escapeHtml(item.source) + '"'
+              )
+            )
+            .filter(Boolean)
+            .join(' ');
+          const quotesHtml = (item.quotes || []).length
+            ? '<div class="cluster-entry-quotes">' +
+              item.quotes
+                .map((quote) => '<blockquote class="cluster-entry-quote">“' + escapeHtml(quote) + '”</blockquote>')
+                .join('') +
+              '</div>'
+            : '';
+          const insufficientHtml = item.insufficient
+            ? '<span class="cluster-tag cluster-tag-subtle cluster-entry-insufficient-tag">证据不足</span>'
+            : '';
+          const metaHtml =
+            cites || insufficientHtml || quotesHtml
+              ? '<div class="cluster-entry-consensus-meta">' +
+                insufficientHtml +
+                (cites ? '<span class="cluster-entry-cite-group">' + cites + '</span>' : '') +
+                quotesHtml +
+                '</div>'
+              : '';
+          return (
+            '<li class="cluster-entry-consensus-item">' +
+              '<div class="cluster-consensus-text">' + escapeHtml(item.text) + '</div>' +
+              metaHtml +
+            '</li>'
+          );
+        })
+        .join('') +
+    '</ul>'
+  );
+}
+
+/**
+ * 证据化共识与争议（页面唯一展示处）。
+ * 优先读取 analysis.synthesis.consensus / controversies（带 basisArticleIds / quotes / insufficient）；
+ * 旧数据回退 analysis.consensus / controversies 字符串数组。
+ */
+export function renderConsensusDualView(detail, articleIndex = {}) {
+  const analysis = detail && detail.analysis;
+  if (!analysis) return '';
+  const consensusItems = collectConsensusEvidence(detail, 'consensus');
+  const controversyItems = collectConsensusEvidence(detail, 'controversy');
+  if (consensusItems.length === 0 && controversyItems.length === 0) return '';
 
   return (
-    '<section class="cluster-section cluster-summary-dossier" id="cluster-summary-dossier" data-toc-target="true" data-toc-panel="synthesis">' +
+    '<div class="cluster-entry-block cluster-entry-consensus" id="cluster-consensus-section" data-toc-target="true" data-toc-panel="synthesis">' +
+      '<div class="cluster-entry-block-head">' +
+        '<h3 class="cluster-entry-block-title">学术共识与边界分歧</h3>' +
+      '</div>' +
+      '<div class="cluster-consensus-grid">' +
+        '<div class="consensus-panel is-agreed">' +
+          '<div class="consensus-panel-header">' +
+            '<svg class="consensus-icon icon-agreed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>' +
+            '<h4 class="consensus-panel-title">现有学术共识</h4>' +
+            '<span class="consensus-count-pill tabular-num">' + consensusItems.length + '</span>' +
+          '</div>' +
+          renderConsensusList(consensusItems, '暂无明确收敛的学术共识', articleIndex) +
+        '</div>' +
+        '<div class="consensus-panel is-controversial">' +
+          '<div class="consensus-panel-header">' +
+            '<svg class="consensus-icon icon-controversial" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+            '<h4 class="consensus-panel-title">主要分歧与条件张力</h4>' +
+            '<span class="consensus-count-pill tabular-num">' + controversyItems.length + '</span>' +
+          '</div>' +
+          renderConsensusList(controversyItems, '暂未探测到显著的条件性争论', articleIndex) +
+        '</div>' +
+      '</div>' +
+    '</div>'
+  );
+}
+
+function renderEntryFacts(detail) {
+  const linked = Number(detail.linkedCount || 0);
+  const reviews = detail.reviews || [];
+  const gapsCount = (detail.gaps || []).length;
+  const hasRange = Boolean(detail.firstEventDate || detail.lastEventDate);
+  const range = hasRange
+    ? escapeHtml(formatMonth(detail.firstEventDate)) + ' ~ ' + escapeHtml(formatMonth(detail.lastEventDate))
+    : '时间跨度未知';
+  return (
+    '<div class="cluster-entry-facts" aria-label="速览事实">' +
+      '<span class="cluster-entry-fact">已关联 <strong class="tabular-num">' + linked + '</strong> 篇</span>' +
+      '<span class="cluster-entry-fact">时间跨度 ' + range + '</span>' +
+      '<span class="cluster-entry-fact"><strong class="tabular-num">' + reviews.length + '</strong> 个子课题综述</span>' +
+      '<span class="cluster-entry-fact"><strong class="tabular-num">' + gapsCount + '</strong> 条研究空白</span>' +
+    '</div>'
+  );
+}
+
+function pickReadFirstArticleIds(detail) {
+  const ids = [];
+  const push = (value) => {
+    const num = Number(value);
+    if (Number.isInteger(num) && num > 0 && !ids.includes(num)) ids.push(num);
+  };
+  const reviews = detail.reviews || [];
+  for (const review of reviews) {
+    for (const id of review.citations || []) {
+      push(id);
+      if (ids.length >= 3) break;
+    }
+    if (ids.length >= 3) break;
+  }
+  if (ids.length < 3) {
+    for (const review of reviews) {
+      for (const id of review.representativeIds || []) {
+        push(id);
+        if (ids.length >= 3) break;
+      }
+      if (ids.length >= 3) break;
+    }
+  }
+  return ids.slice(0, 3);
+}
+
+function renderEntryHistory(analysis, articleIndex) {
+  const synthesis = analysis.synthesis || {};
+  const stage = synthesis.historicalStages;
+  let text = '';
+  let basisIds = [];
+  let quotes = [];
+  let insufficient = false;
+  if (stage && typeof stage === 'object' && stage.text) {
+    text = String(stage.text);
+    basisIds = Array.isArray(stage.basisArticleIds) ? stage.basisArticleIds : [];
+    quotes = Array.isArray(stage.quotes)
+      ? stage.quotes.filter((quote) => typeof quote === 'string' && quote.trim())
+      : [];
+    insufficient = Boolean(stage.insufficient) || basisIds.length === 0;
+  } else if (typeof analysis.historySummary === 'string' && analysis.historySummary.trim()) {
+    text = analysis.historySummary;
+  }
+  if (!text) return '';
+  const cites = basisIds
+    .map((id) => renderEntryCitation(id, articleIndex, ''))
+    .filter(Boolean)
+    .join(' ');
+  const quotesHtml = quotes.length
+    ? '<div class="cluster-entry-quotes">' +
+      quotes
+        .map((quote) => '<blockquote class="cluster-entry-quote">“' + escapeHtml(quote) + '”</blockquote>')
+        .join('') +
+      '</div>'
+    : '';
+  const insufficientHtml = insufficient
+    ? '<span class="cluster-tag cluster-tag-subtle cluster-entry-insufficient-tag">证据不足</span>'
+    : '';
+  return (
+    '<div class="cluster-entry-history">' +
+      '<span class="cluster-entry-history-label">研究历史分期：</span>' +
+      insufficientHtml +
+      '<span class="cluster-entry-history-text">' + escapeHtml(text) + '</span>' +
+      (cites ? '<span class="cluster-entry-cite-group">' + cites + '</span>' : '') +
+      quotesHtml +
+    '</div>'
+  );
+}
+
+function renderEntryLead(detail, articleIndex) {
+  const analysis = detail.analysis || {};
+  const leadText =
+    typeof analysis.entryLead === 'string' && analysis.entryLead.trim()
+      ? analysis.entryLead
+      : analysis.overview || '';
+  const readIds = pickReadFirstArticleIds(detail);
+  const readFirst = readIds.length
+    ? '<div class="cluster-entry-readfirst">' +
+      '<span class="cluster-entry-readfirst-label">先读 3 篇：</span>' +
+      readIds
+        .map((id) => renderEntryCitation(id, articleIndex, 'data-entry-event="entry_reading_click"'))
+        .join(' ') +
+      '</div>'
+    : '';
+  const reviews = detail.reviews || [];
+  const anchors = [];
+  if (reviews.length > 0) {
+    anchors.push(
+      '<a class="cluster-entry-anchor" href="#clusterReviewsSection" data-entry-event="entry_anchor_click" data-target="reviews">查看子群深度综述 ↓</a>'
+    );
+  }
+  anchors.push(
+    '<a class="cluster-entry-anchor" href="#matrix" data-entry-event="entry_anchor_click" data-target="gaps">查看全部研究空白 → Tab 3</a>'
+  );
+  anchors.push(
+    '<a class="cluster-entry-anchor" href="#matrix" data-entry-event="entry_anchor_click" data-target="adjacent">查看全部关联主题 → Tab 3</a>'
+  );
+  return (
+    '<div class="cluster-entry-lead-block">' +
+      (leadText ? '<div class="cluster-overview-prose">' + escapeHtml(leadText) + '</div>' : '') +
+      renderEntryHistory(analysis, articleIndex) +
+      renderEntryFacts(detail) +
+      readFirst +
+      '<div class="cluster-entry-anchors">' + anchors.join('') + '</div>' +
+    '</div>'
+  );
+}
+
+function renderConciseFactCard(detail, articleIndex) {
+  const keywords = (detail.keywords || [])
+    .slice(0, 8)
+    .map((word) => '<span class="cluster-tag">' + escapeHtml(word) + '</span>')
+    .join('');
+  const reviews = detail.reviews || [];
+  const latestReview = reviews.length
+    ? '<a class="cluster-entry-latest-review" href="#cluster-review-1">查看最新子群综述：' +
+      escapeHtml(reviews[0].title || '子群综述 #1') + ' →</a>'
+    : '';
+  const historyHtml = renderEntryHistory(detail.analysis || {}, articleIndex);
+  return (
+    '<div class="cluster-entry-concise" data-entry-tier="concise">' +
+      '<div class="cluster-entry-concise-head">' +
+        '<span class="cluster-tag cluster-tag-subtle">简版事实卡</span>' +
+        '<h3 class="cluster-entry-concise-name">' + escapeHtml(detail.name || '') + '</h3>' +
+      '</div>' +
+      (keywords ? '<div class="cluster-entry-keywords">' + keywords + '</div>' : '') +
+      renderEntryFacts(detail) +
+      historyHtml +
+      latestReview +
+      '<p class="cluster-entry-hint">该主题当前关联 ' + Number(detail.linkedCount || 0) + ' 篇文献（完整入口门槛为 ' + ENTRY_FULL_MIN_ARTICLES + ' 篇），仅展示事实信息与已有证据条目，不生成新的主题导语结论。</p>' +
+    '</div>'
+  );
+}
+
+function renderInsufficientCard(detail) {
+  const linked = Number(detail.linkedCount || 0);
+  return (
+    '<div class="cluster-entry-insufficient" data-entry-tier="insufficient">' +
+      '<div class="cluster-entry-insufficient-title">样本不足，暂不生成主题综述</div>' +
+      '<p class="cluster-entry-insufficient-text">当前 ' + linked + ' 篇，低于分析阈值 ' + ENTRY_ANALYSIS_MIN_ARTICLES + ' 篇。系统保留下方子群综述、研究空白等已有模块，待文献积累达到阈值后再生成主题导读。</p>' +
+      renderEntryFacts(detail) +
+    '</div>'
+  );
+}
+
+function renderConceptLink(concept, tier) {
+  const name = (concept && concept.canonicalName) || '';
+  const url = safeHttpUrl(concept && concept.wikiUrl);
+  if (url) {
+    return (
+      '<a class="cluster-concept-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" data-entry-event="entry_concept_click" data-concept-id="' +
+      escapeHtml((concept && concept.conceptId) || '') + '" data-tier="' + escapeHtml(tier) + '">' +
+      escapeHtml(name) +
+      '</a>'
+    );
+  }
+  return '<span class="cluster-concept-name">' + escapeHtml(name) + '</span>';
+}
+
+function renderConceptItem(item, tier) {
+  const local = Number(item.localMentionCount || 0);
+  const global = Number(item.globalMentionCount || 0);
+  const definition = truncatePlainText(item.shortDefinition, 60);
+  return (
+    '<li class="cluster-concept-item">' +
+      '<div class="cluster-concept-head">' +
+        renderConceptLink(item, tier) +
+        '<span class="cluster-tag cluster-tag-subtle cluster-concept-tier">' + (tier === 'core' ? '核心' : '连接') + '</span>' +
+        '<span class="cluster-concept-count tabular-num">本主题 ' + local + ' 篇 / 全库 ' + global + ' 篇</span>' +
+      '</div>' +
+      (definition ? '<div class="cluster-concept-def">' + escapeHtml(definition) + '</div>' : '') +
+    '</li>'
+  );
+}
+
+function renderRelationCard(relation) {
+  const source = relation.source || {};
+  const target = relation.target || {};
+  const sourceDef = truncatePlainText(source.shortDefinition, 50);
+  const targetDef = truncatePlainText(target.shortDefinition, 50);
+  const evidenceCount = Number(relation.verifiedEvidenceCount || 0);
+  const evidences = (relation.evidences || [])
+    .slice(0, 2)
+    .map((evidence) => {
+      const aid = Number(evidence.articleId);
+      const quoteHtml = evidence.quote
+        ? '<span class="cluster-relation-quote">“' + escapeHtml(evidence.quote) + '”</span>'
+        : '';
+      const linkHtml =
+        Number.isInteger(aid) && aid > 0
+          ? '<a class="cluster-cite-pill cluster-entry-cite" href="/articles/' + aid +
+            '" target="_blank" rel="noopener" title="查看证据文献 #' + aid +
+            '" data-entry-event="entry_relation_quote_click" data-edge-id="' +
+            escapeHtml(relation.edgeId || '') + '" data-article-id="' + aid + '">' +
+            '<span class="cite-hash">#</span>' + aid + '</a>'
+          : '';
+      return '<li class="cluster-relation-evidence-item">' + quoteHtml + linkHtml + '</li>';
+    })
+    .join('');
+  return (
+    '<div class="cluster-relation-card">' +
+      '<div class="cluster-relation-head">' +
+        '<span class="cluster-relation-type">' + escapeHtml(relation.relationLabel || relation.relationType || '关系线索') + '</span>' +
+        '<span class="cluster-relation-endpoints">' +
+          renderConceptLink(source, 'relation') +
+          '<span class="cluster-relation-arrow" aria-hidden="true">→</span>' +
+          renderConceptLink(target, 'relation') +
+        '</span>' +
+        '<span class="cluster-relation-count tabular-num">' + evidenceCount + ' 条已验证证据</span>' +
+      '</div>' +
+      (sourceDef || targetDef
+        ? '<div class="cluster-relation-defs">' +
+          (sourceDef
+            ? '<div class="cluster-relation-def"><span class="cluster-relation-def-name">' + escapeHtml(source.canonicalName || '') + '：</span>' + escapeHtml(sourceDef) + '</div>'
+            : '') +
+          (targetDef
+            ? '<div class="cluster-relation-def"><span class="cluster-relation-def-name">' + escapeHtml(target.canonicalName || '') + '：</span>' + escapeHtml(targetDef) + '</div>'
+            : '') +
+          '</div>'
+        : '') +
+      (evidences ? '<ul class="cluster-relation-evidences">' + evidences + '</ul>' : '') +
+    '</div>'
+  );
+}
+
+function renderConceptIndex(detail) {
+  if (detail.wikiConceptsEnabled === false) return '';
+  const concepts = Array.isArray(detail.concepts) ? detail.concepts : [];
+  const coverage = detail.conceptCoverage;
+  if (concepts.length === 0 || !coverage) return '';
+  const core = concepts.filter((item) => item && item.tier === 'core');
+  const connectors = concepts.filter((item) => item && item.tier === 'connector');
+  if (core.length === 0 && connectors.length === 0) return '';
+
+  const linked = Number(coverage.linkedArticles || 0);
+  const covered = Number(coverage.coveredArticles || 0);
+  const pct = linked > 0 ? ((covered * 100) / linked).toFixed(1) : '0.0';
+  const coverageLow = linked > 0 && covered / linked < 0.5;
+  const syncFailed = coverage.syncStatus === 'failed';
+  const isStale = Boolean(coverage.isStale);
+  const hideRelations = coverageLow || syncFailed || isStale;
+  const relations = Array.isArray(detail.conceptRelations) ? detail.conceptRelations : [];
+  const syncedLabel = coverage.syncedAt ? formatDate(coverage.syncedAt) : '尚未同步';
+
+  const notices = [];
+  if (syncFailed) {
+    notices.push('同步失败，沿用上次快照（同步于 ' + escapeHtml(syncedLabel) + '）；关系线索已隐藏。');
+  } else if (isStale) {
+    notices.push('概念数据已过期（同步于 ' + escapeHtml(syncedLabel) + '）；关系线索已隐藏。');
+  }
+  if (coverageLow) {
+    notices.push('概念覆盖不足（' + covered + '/' + linked + '，' + pct + '%），仅展示已覆盖概念，关系线索已隐藏。');
+  }
+  const noticesHtml = notices.length
+    ? notices.map((text) => '<div class="cluster-entry-notice cluster-entry-notice-warn">' + text + '</div>').join('')
+    : '';
+
+  const coreHtml = core.length
+    ? '<div class="cluster-concept-section">' +
+      '<div class="cluster-concept-section-title">核心复现概念<span class="cluster-concept-section-hint">本主题多篇文献共同提及</span></div>' +
+      '<ul class="cluster-concept-list">' + core.map((item) => renderConceptItem(item, 'core')).join('') + '</ul>' +
+      '</div>'
+    : '';
+  const connectorHtml = connectors.length
+    ? '<div class="cluster-concept-section">' +
+      '<div class="cluster-concept-section-title">跨主题连接概念<span class="cluster-concept-section-hint">全库多篇提及、本主题仅 1 篇</span></div>' +
+      (core.length === 0
+        ? '<div class="cluster-entry-notice">本主题暂无核心复现概念，以下为跨主题连接概念</div>'
+        : '') +
+      '<ul class="cluster-concept-list">' + connectors.map((item) => renderConceptItem(item, 'connector')).join('') + '</ul>' +
+      '</div>'
+    : '';
+  const relationsVisible = relations.length > 0 && !hideRelations;
+  const relationsHtml = relationsVisible
+    ? '<div class="cluster-concept-section cluster-relation-section">' +
+      '<div class="cluster-concept-section-title">研究张力与空白线索<span class="cluster-concept-section-hint">仅展示已校验引文的异常关系，最多 ' + 2 + ' 条</span></div>' +
+      '<div class="cluster-relation-list">' + relations.slice(0, 2).map((relation) => renderRelationCard(relation)).join('') + '</div>' +
+      '</div>'
+    : '';
+
+  const badges =
+    (core.length ? '<span class="cluster-tag cluster-tag-subtle">核心 ' + core.length + '</span>' : '') +
+    (connectors.length ? '<span class="cluster-tag cluster-tag-subtle">连接 ' + connectors.length + '</span>' : '') +
+    (relationsVisible ? '<span class="cluster-tag cluster-tag-subtle">张力线索 ' + Math.min(relations.length, 2) + '</span>' : '');
+
+  return (
+    '<details class="cluster-concept-index" id="cluster-concept-index" data-toc-target="true" data-toc-panel="synthesis">' +
+      '<summary class="cluster-concept-summary">' +
+        '<span class="cluster-concept-summary-main">' +
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>' +
+          '<span class="cluster-concept-title">概念索引</span>' +
+          badges +
+        '</span>' +
+        '<span class="cluster-accordion-hint"><span class="hint-collapsed">展开概念索引 ↓</span><span class="hint-expanded">收起概念索引 ↑</span></span>' +
+      '</summary>' +
+      '<div class="cluster-concept-body">' +
+        noticesHtml +
+        coreHtml +
+        connectorHtml +
+        relationsHtml +
+        '<div class="cluster-concept-footer tabular-num">概念覆盖 ' + covered + '/' + linked + ' (' + pct + '%) · 同步于 ' + escapeHtml(syncedLabel) + '</div>' +
+      '</div>' +
+    '</details>'
+  );
+}
+
+export function renderSummary(detail, articleIndex = {}) {
+  if (!detail) return '';
+  const tier = getTopicEntryTier(detail);
+  const blocks = [];
+
+  if (tier === 'full') {
+    blocks.push(renderEntryLead(detail, articleIndex));
+    blocks.push(renderConsensusDualView(detail, articleIndex));
+    blocks.push(renderConceptIndex(detail));
+  } else if (tier === 'concise') {
+    blocks.push(renderConciseFactCard(detail, articleIndex));
+    blocks.push(renderConsensusDualView(detail, articleIndex));
+  } else {
+    blocks.push(renderInsufficientCard(detail));
+  }
+
+  return (
+    '<section class="cluster-section cluster-summary-dossier" id="cluster-summary-dossier" data-toc-target="true" data-toc-panel="synthesis" data-entry-tier="' + tier + '">' +
       '<div class="cluster-section-header">' +
         '<h2 class="cluster-section-title">' +
           '<svg class="section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>' +
           '<span>主题综述导读</span>' +
         '</h2>' +
       '</div>' +
-      '<div class="cluster-summary-body">' + blocks.join('') + '</div>' +
+      '<div class="cluster-summary-body cluster-entry-body">' + blocks.filter(Boolean).join('') + '</div>' +
     '</section>'
   );
 }
+
 
 export function renderReviews(detail, articleIndex) {
   const reviews = detail.reviews || [];
@@ -296,7 +765,42 @@ function renderSubtopicGap(gap, rIdx, gIdx, articleIndex) {
   );
 }
 
-export function bindSynthesisEvents(root) {
+export function bindSynthesisEvents(root, detail) {
+  // 0. 入口卡匿名阅读埋点（事件名与 POST /api/cluster-topics/:slugOrId/ui-events 白名单一致）
+  const slug = detail && detail.slug ? detail.slug : decodeURIComponent(window.location.pathname.replace(/^\/clusters\//, '').split('/')[0] || '');
+  if (slug && root && !root._entryTelemetryBound) {
+    root._entryTelemetryBound = true;
+    root.addEventListener('click', (e) => {
+      const trigger = e.target.closest('[data-entry-event]');
+      if (!trigger) return;
+      const event = trigger.getAttribute('data-entry-event');
+      const payload = { event };
+      if (event === 'entry_citation_click') {
+        payload.articleId = Number(trigger.getAttribute('data-article-id'));
+        payload.source = trigger.getAttribute('data-source') || '';
+      } else if (event === 'entry_reading_click' || event === 'entry_relation_quote_click') {
+        payload.articleId = Number(trigger.getAttribute('data-article-id'));
+        if (event === 'entry_relation_quote_click') payload.edgeId = trigger.getAttribute('data-edge-id') || '';
+      } else if (event === 'entry_concept_click') {
+        payload.conceptId = trigger.getAttribute('data-concept-id') || '';
+        payload.tier = trigger.getAttribute('data-tier') || '';
+      } else if (event === 'entry_anchor_click') {
+        payload.target = trigger.getAttribute('data-target') || '';
+      }
+      sendUiEvent(slug, payload);
+    });
+    root.addEventListener(
+      'toggle',
+      (e) => {
+        const target = e.target;
+        if (target && target.classList && target.classList.contains('cluster-concept-index')) {
+          sendUiEvent(slug, { event: 'concept_index_toggle', expanded: Boolean(target.open) });
+        }
+      },
+      true
+    );
+  }
+
   // 1. 深度综述批量展开/收起
   const reviewToggleBtn = root.querySelector('#clusterReviewsToggleAll');
   if (reviewToggleBtn) {
@@ -539,50 +1043,3 @@ export function renderInsights(detail) {
   );
 }
 
-export function renderConsensusDualView(detail) {
-  const analysis = detail.analysis;
-  if (!analysis) return '';
-  const consensus = analysis.consensus || [];
-  const controversies = analysis.controversies || [];
-  if (consensus.length === 0 && controversies.length === 0) return '';
-
-  const renderItems = (items, emptyText) => {
-    if (!items || items.length === 0) {
-      return '<div class="cluster-empty-inline">' + escapeHtml(emptyText) + '</div>';
-    }
-    return (
-      '<ul class="cluster-ledger-list">' +
-        items.map((item) => '<li>' + escapeHtml(item) + '</li>').join('') +
-      '</ul>'
-    );
-  };
-
-  return (
-    '<section class="cluster-section" id="cluster-consensus-section" data-toc-target="true" data-toc-panel="synthesis">' +
-      '<div class="cluster-section-header">' +
-        '<h2 class="cluster-section-title">' +
-          '<svg class="section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>' +
-          '<span>学术共识与边界分歧</span>' +
-        '</h2>' +
-      '</div>' +
-      '<div class="cluster-consensus-grid">' +
-        '<div class="consensus-panel is-agreed">' +
-          '<div class="consensus-panel-header">' +
-            '<svg class="consensus-icon icon-agreed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>' +
-            '<h3 class="consensus-panel-title">现有学术共识</h3>' +
-            '<span class="consensus-count-pill tabular-num">' + consensus.length + '</span>' +
-          '</div>' +
-          renderItems(consensus, '暂无明确收敛的学术共识') +
-        '</div>' +
-        '<div class="consensus-panel is-controversial">' +
-          '<div class="consensus-panel-header">' +
-            '<svg class="consensus-icon icon-controversial" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
-            '<h3 class="consensus-panel-title">主要分歧与条件张力</h3>' +
-            '<span class="consensus-count-pill tabular-num">' + controversies.length + '</span>' +
-          '</div>' +
-          renderItems(controversies, '暂未探测到显著的条件性争论') +
-        '</div>' +
-      '</div>' +
-    '</section>'
-  );
-}
