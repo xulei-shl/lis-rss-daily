@@ -58,11 +58,27 @@ async function runMigrations() {
       .filter((file) => /^\d+_.*\.sql$/.test(file))
       .sort((a, b) => a.localeCompare(b, 'en'));
 
+    // 迁移台账：每个迁移文件成功执行后记录，后续运行不再重复执行
+    db.exec(`
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);`);
+    const isMigrationApplied = db.prepare('SELECT 1 AS applied FROM schema_migrations WHERE name = ?');
+    const markMigrationApplied = db.prepare('INSERT OR IGNORE INTO schema_migrations (name) VALUES (?)');
+
     // Execute migrations
     console.log('📜 Executing migration scripts...');
     for (const file of migrationFiles) {
       const fullPath = path.join(sqlDir, file);
+      if (isMigrationApplied.get(file)) {
+        console.log(`   - ${file}`);
+        console.log('      → Skipped (already applied)');
+        continue;
+      }
       console.log(`   - ${file}`);
+      let failed = false;
+      try {
 
       // ============================================================
       // 001: 初始化脚本（新数据库时执行）
@@ -1328,36 +1344,42 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
 	  }
 
 	  // ============================================================
-	  // 065: 主题权威子主题分区（分类学单一事实源）
-	  // ============================================================
-	  if (file === '065_add_cluster_subtopics.sql') {
-	    const needsTables = !hasTable(db, 'cluster_topic_partitions') || !hasTable(db, 'cluster_topic_subtopics');
-	    const needsReviewCols =
-	      !hasColumn(db, 'cluster_topic_reviews', 'partition_id') ||
-	      !hasColumn(db, 'cluster_topic_reviews', 'subtopic_key');
-	    if (!needsTables && !needsReviewCols) {
-	      console.log('      → Skipped (cluster_topic_partitions/subtopics already present)');
-	    } else {
-	      const statements = fs
-	        .readFileSync(fullPath, 'utf-8')
-	        .split(';')
-	        .map((item) => item.replace(/--[^\n]*/g, '').trim())
-	        .filter(Boolean);
-	      for (const statement of statements) {
-	        if (/^ALTER TABLE cluster_topic_reviews ADD COLUMN/i.test(statement)) {
-	          const colMatch = statement.match(/ADD COLUMN\s+(\w+)/i);
-	          const column = colMatch ? colMatch[1] : '';
-	          if (column && hasColumn(db, 'cluster_topic_reviews', column)) continue;
-	        }
-	        db.exec(statement + ';');
-	      }
-	      console.log('      → Added cluster_topic_partitions/subtopics and review partition columns');
-	    }
-	    continue;
-	  }
+	    // 065: 主题权威子主题分区（分类学单一事实源）
+  // ============================================================
+  if (file === '065_add_cluster_subtopics.sql') {
+    const needsTables = !hasTable(db, 'cluster_topic_partitions') || !hasTable(db, 'cluster_topic_subtopics');
+    const needsReviewCols =
+      !hasColumn(db, 'cluster_topic_reviews', 'partition_id') ||
+      !hasColumn(db, 'cluster_topic_reviews', 'subtopic_key');
+    if (!needsTables && !needsReviewCols) {
+      console.log('      → Skipped (cluster_topic_partitions/subtopics already present)');
+    } else {
+      // 先去注释，再按分号切分，避免注释中的分号截断语句
+      const statements = fs
+        .readFileSync(fullPath, 'utf-8')
+        .replace(/--[^\n]*/g, '')
+        .split(';')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      for (const statement of statements) {
+        // ALTER TABLE ... ADD COLUMN 按列是否存在逐条跳过，其余语句本身带 IF NOT EXISTS
+        const alterMatch = statement.match(/^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)/i);
+        if (alterMatch && hasColumn(db, alterMatch[1], alterMatch[2])) continue;
+        db.exec(statement + ';');
+      }
+      console.log('      → Added cluster_topic_partitions/subtopics and review partition columns');
+    }
+    continue;
+  }
 
 	  // 其他迁移脚本已包含在 001_init.sql 中
 	  console.log('      → Skipped (included in 001_init.sql)');
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        if (!failed) markMigrationApplied.run(file);
+      }
     }
 
     console.log('\n✅ Migration completed successfully!\n');
