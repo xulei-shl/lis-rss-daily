@@ -62,7 +62,7 @@
       <span class="cluster-guide-summary-main">
         <svg class="section-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         <span>分析与增量更新：每一步在做什么</span>
-        <span class="cluster-tag cluster-tag-subtle">12 个步骤 · 2 套调度</span>
+        <span class="cluster-tag cluster-tag-subtle">13 个步骤 · 2 套调度</span>
       </span>
       <span class="cluster-guide-hint">
         <span class="hint-collapsed">展开说明 ↓</span>
@@ -72,7 +72,7 @@
 
     <div class="cluster-guide-body">
       <p class="cluster-guide-lead">
-        主题洞察不是一次性的聚类结果，而是两条调度共同维护的增量系统：每天把新文献挂进已有主题、修补归属与派生指标，每周才调用大模型重写综述与洞察。下面按执行顺序说明每一步在做什么、用什么规则判定；数值为默认配置，可通过环境变量调整。
+        主题洞察不是一次性的聚类结果，而是两条调度共同维护的增量系统：每天把新文献挂进已有主题、修补归属与派生指标；每周先重切子主题，再调用大模型重算分析、综述与洞察。下面按执行顺序说明每一步在做什么、用什么规则判定；数值为默认配置，可通过环境变量调整，少数规则常量写在代码里，不随环境变量变化。
       </p>
 
       <div class="cluster-guide-phase">
@@ -114,14 +114,14 @@
             <span class="cluster-guide-step-num">5</span>
             <div class="cluster-guide-step-body">
               <div class="cluster-guide-step-title">微主题整合</div>
-              <p>样本不足的小主题两两合并：质心相似度达到 0.80 则合并，与正式主题相似度达到 0.82 时被吸收，避免散装主题越积越多。</p>
+              <p>样本不足（少于 6 篇）的小主题参与整合：与同样不足 6 篇的小主题质心相似度达到 0.80 则合并；被正式主题吸收需要相似度达到 0.82。两者都还要求关键词有重合，或标题有足够多的相同片段；吸收方超过 50 篇时要求关键词至少重合 2 个，避免把微主题塞进大而泛的主题。</p>
             </div>
           </li>
           <li>
             <span class="cluster-guide-step-num">6</span>
             <div class="cluster-guide-step-body">
               <div class="cluster-guide-step-title">回捞</div>
-              <p>新主题建立后，用 0.72 阈值扫描全库已归属文献，把被寄养在老主题、但明显属于新主题的文献纯追加挂入（不移动老主题既有链接）。</p>
+              <p>新主题建立后，用 0.72 阈值扫描全库已归属文献，把被寄养在老主题、但明显属于新主题的文献以追加方式挂入，不移动老主题的既有链接；只有文章已达 2 个主题上限时，才会挤掉一条旧链接。</p>
             </div>
           </li>
           <li>
@@ -135,7 +135,7 @@
             <span class="cluster-guide-step-num">8</span>
             <div class="cluster-guide-step-body">
               <div class="cluster-guide-step-title">派生</div>
-              <p>只对发生变化的主题重建研究脉络与周期指标（平均相似度、质心漂移率、方法熵），并标记为待重算综述与洞察。</p>
+              <p>只处理发生变化的主题。先做子主题的日度同步：把新成员归入子主题、把迁出的成员移出，这一步不调用模型。再按同一份分区重建研究脉络与周期指标（平均相似度、质心漂移率、方法熵）；子主题成员有变动时，主题会被标记为待重算综述与洞察。</p>
             </div>
           </li>
         </ol>
@@ -145,32 +145,39 @@
         <div class="cluster-guide-phase-head">
           <span class="cluster-guide-phase-name">每周分析</span>
           <span class="cluster-tag cluster-tag-subtle">默认周一 09:30</span>
-          <span class="cluster-guide-phase-desc">调用旗舰模型，按主题增量重算</span>
+          <span class="cluster-guide-phase-desc">先重切子主题，再调用旗舰模型按主题增量重算</span>
         </div>
         <ol class="cluster-guide-steps">
           <li>
             <span class="cluster-guide-step-num">9</span>
             <div class="cluster-guide-step-body">
-              <div class="cluster-guide-step-title">多维分析</div>
-              <p>主题文献不少于 6 篇才生成；按研究角度聚类（单主题最多 10 个），方法与研究对象各出现至少 2 次才进对比矩阵，输出共识、分歧、研究空白与趋势。</p>
+              <div class="cluster-guide-step-title">周度子主题重切</div>
+              <p>只处理还没有分区、或日增量已标记待重切的主题，单轮最多 200 个。先按规则重新划分主题内的子主题，再让模型做分类判官：合并、移动文献、拆分、改短标签。判官失败时回退到规则结果，下一轮自动重试。分类有实质变化才发布新分区，随后重建脉络与指标并标记待重算；没有变化则跳过，不重写综述与文档。</p>
             </div>
           </li>
           <li>
             <span class="cluster-guide-step-num">10</span>
             <div class="cluster-guide-step-body">
-              <div class="cluster-guide-step-title">深度综述</div>
-              <p>主题内再做一次二级聚类（相似度 0.70，每簇至少 2 篇，单主题最多 8 篇综述）。成员小幅变化（Jaccard 不低于 0.5）时续写旧综述，明显变化才新建；每篇综述最多引用 18 篇证据文献。</p>
+              <div class="cluster-guide-step-title">多维分析</div>
+              <p>主题文献不少于 6 篇才生成。研究角度沿用上一步的权威分区，分析本身不再另行聚类，只负责给已有角度写叙述。角度数量随成员规模自适应，约为成员数除以 4，最多 20 个。方法与研究对象各出现至少 2 次才进对比矩阵。分析分两次调用模型：先写总览、综述与角度叙述，再写范式、前沿、研究空白与趋势。</p>
             </div>
           </li>
           <li>
             <span class="cluster-guide-step-num">11</span>
             <div class="cluster-guide-step-body">
-              <div class="cluster-guide-step-title">主题内洞察</div>
-              <p>综述没有积压时才生成，结合综述与脉络给出可执行的研究建议，避免用半套材料产出很快过期的结论。</p>
+              <div class="cluster-guide-step-title">深度综述</div>
+              <p>综述与子主题分区一一对应，不再做二次聚类：每个成员不少于 2 篇的非残差子主题生成一篇综述，数量上限同样是上面的自适应上限。综述身份由子主题标识决定，内容指纹没变就跳过；对不上的旧综述作废后重建。每个子主题还会单独调用一次模型生成子主题级研究空白。每篇综述最多引用 18 篇证据文献。</p>
             </div>
           </li>
           <li>
             <span class="cluster-guide-step-num">12</span>
+            <div class="cluster-guide-step-body">
+              <div class="cluster-guide-step-title">主题内洞察</div>
+              <p>按主题放行：只有综述仍待重算的主题会被跳过，其余主题照常生成，不再等全库综述清空。把综述与空白二次聚类，至少跨 2 篇综述才出报告；单主题最多 3 份，单轮最多 12 份。报告结合综述与脉络给出可执行的研究建议。</p>
+            </div>
+          </li>
+          <li>
+            <span class="cluster-guide-step-num">13</span>
             <div class="cluster-guide-step-body">
               <div class="cluster-guide-step-title">版本文件</div>
               <p>内容有变化的主题各生成一份自包含 HTML 快照，可在主题详情页底部下载或按需重新生成。</p>
