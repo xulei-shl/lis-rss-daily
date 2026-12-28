@@ -11,7 +11,7 @@ import { logger } from '../../logger.js';
 import { CLUSTER_CONFIG } from '../config.js';
 import { buildFacetText, resolveEventDate, type DatePrecision } from '../domain/facet.js';
 import { listOffVocabularyTerms } from '../domain/vocab.js';
-import { embedFacetTexts } from '../embedding.js';
+import { embedFacetText, embedFacetTexts, type FacetEmbedding } from '../embedding.js';
 import { extractFacet } from '../llm/facet-extract.js';
 import { type FacetInsertRow, upsertFacetsBatch, listArticleIdsWithFacet } from '../repo/facets.js';
 import type { FacetSourceArticle } from '../source.js';
@@ -110,8 +110,10 @@ export async function buildFacetsForArticles(
   }
 
   // 第二步：批量 embedding（一次 HTTP 请求覆盖多篇）
+  // 批量请求整批失败（如上游 5xx）时逐篇兜底：单篇失败只记该篇失败，
+  // 不中止整轮流水线，已抽好的切面也不会因为一次 500 全部作废。
   const texts = succeeded.map((item) => buildFacetText(item.facet!));
-  const embeddings = await embedFacetTexts(texts, userId);
+  const embeddings = await embedWithFallback(texts, userId, succeeded.map((item) => item.article.articleId), summary);
 
   // 第三步：组装落库行
   const rows: FacetInsertRow[] = [];
@@ -119,8 +121,7 @@ export async function buildFacetsForArticles(
     const { article, facet } = succeeded[i];
     const embedding = embeddings[i];
     if (!embedding) {
-      summary.outcomes.push({ articleId: article.articleId, status: 'failed', error: 'embedding 缺失' });
-      summary.failed += 1;
+      // 缺向量篇目已在 embedWithFallback 记入 outcomes，这里不再重复计数
       continue;
     }
 
@@ -154,4 +155,37 @@ export async function buildFacetsForArticles(
     '切面构建完成'
   );
   return summary;
+}
+
+/**
+ * 批量 embedding，整批失败时逐篇重试。
+ *
+ * 返回数组与 texts 一一对应；取不到向量的位置为 null，
+ * 并把该篇记为失败（下一轮自动重选）。
+ */
+async function embedWithFallback(
+  texts: string[],
+  userId: number,
+  articleIds: number[],
+  summary: FacetBuildSummary
+): Promise<Array<FacetEmbedding | null>> {
+  try {
+    return await embedFacetTexts(texts, userId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log.warn({ error: message, count: texts.length }, '批量 embedding 失败，改为逐篇重试');
+  }
+
+  const results = await mapWithConcurrency(texts, CLUSTER_CONFIG.llmConcurrency, async (text, index) => {
+    try {
+      return await embedFacetText(text, userId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      summary.outcomes.push({ articleId: articleIds[index], status: 'failed', error: `embedding 失败：${message}` });
+      summary.failed += 1;
+      return null;
+    }
+  });
+
+  return results;
 }
