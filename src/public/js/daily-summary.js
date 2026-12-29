@@ -23,6 +23,7 @@
   const blogNewsBadge = document.getElementById('blogNewsBadge');
   const insightsBadge = document.getElementById('insightsBadge');
   const emptyMessage = document.getElementById('emptyMessage');
+  const summaryAudioPlayer = window.SummaryAudio ? window.SummaryAudio.create('#summaryAudio') : null;
 
   // Current state
   let currentSummaryType = 'journal';
@@ -236,6 +237,7 @@
 
   // Show loading state
   function showSummaryLoading() {
+    summaryAudioPlayer?.clear();
     document.getElementById('summaryLoading').style.display = 'flex';
     document.getElementById('summaryEmpty').style.display = 'none';
     document.getElementById('summaryResult').style.display = 'none';
@@ -244,6 +246,7 @@
 
   // Show empty state
   function showSummaryEmpty() {
+    summaryAudioPlayer?.clear();
     document.getElementById('summaryLoading').style.display = 'none';
     document.getElementById('summaryEmpty').style.display = 'block';
     document.getElementById('summaryResult').style.display = 'none';
@@ -253,7 +256,7 @@
   // Show result state
   async function showSummaryResult(date, articleCount, summary, generatedAt, summaryType) {
     currentAudioDate = date;
-    currentAudioType = summaryType;
+    currentAudioType = summaryType || currentSummaryType;
     document.getElementById('summaryLoading').style.display = 'none';
     document.getElementById('summaryEmpty').style.display = 'none';
     document.getElementById('summaryError').style.display = 'none';
@@ -338,8 +341,8 @@
     const summaryHtml = renderMarkdown(summary);
     document.getElementById('summaryText').innerHTML = summaryHtml;
 
-    // Setup audio player if voice version exists
-    setupSummaryAudio(date, summaryType);
+    // Setup themed audio player if voice version exists
+    summaryAudioPlayer?.load(currentAudioDate, currentAudioType);
 
     // Load and render articles list
     await loadAndRenderArticlesList(date, summaryType, summary);
@@ -392,83 +395,24 @@
     }
 
     if (speechAudioBtn) {
-      speechAudioBtn.onclick = () => handleSpeechAudio(currentAudioDate, currentAudioType);
+      speechAudioBtn.onclick = () => handleSpeechAudio(currentAudioDate, currentAudioType, speechAudioBtn);
     }
   }
 
-  // 语音版地址与生成入口
-  function summaryAudioUrl(date, type) {
-    return `/api/daily-summary/${encodeURIComponent(date)}/audio?type=${encodeURIComponent(type)}`;
-  }
-
-  function summaryAudioGenerateUrl(date, type) {
-    return `/api/daily-summary/${encodeURIComponent(date)}/audio/generate?type=${encodeURIComponent(type)}`;
-  }
-
-  let audioSetupSeq = 0;
-  let audioGenerating = false;
-
-  async function setupSummaryAudio(date, type) {
-    const bar = document.getElementById('summaryAudio');
-    const player = document.getElementById('summaryAudioPlayer');
-    if (!bar || !player) return;
-    const seq = ++audioSetupSeq;
-    bar.style.display = 'none';
-    player.removeAttribute('src');
-    player.load();
-    try {
-      const url = summaryAudioUrl(date, type);
-      const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
-      if (seq !== audioSetupSeq || currentAudioDate !== date || currentAudioType !== type) return;
-      if (res.ok) {
-        player.src = url;
-        bar.style.display = 'block';
-      }
-    } catch (_) {
-      // 语音版未生成时保持隐藏
-    }
-  }
-
-  async function handleSpeechAudio(date, type) {
-    const bar = document.getElementById('summaryAudio');
-    const player = document.getElementById('summaryAudioPlayer');
-    const button = document.getElementById('speechAudioBtn');
-    if (!date || !bar || !player) return;
-    if (player.getAttribute('src')) {
-      bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  // 语音版播放与生成入口
+  async function handleSpeechAudio(date, type, button) {
+    if (!summaryAudioPlayer || !date || !type) return;
+    if (summaryAudioPlayer.hasSource()) {
+      summaryAudioPlayer.play();
       return;
     }
-    if (window.isReadOnly) {
-      window.toast?.info('语音版尚未生成');
-      return;
-    }
-    if (audioGenerating) return;
-    audioGenerating = true;
-    if (button) button.disabled = true;
-    try {
-      window.toast?.info('正在生成语音版，请稍候…');
-      const res = await fetch(summaryAudioGenerateUrl(date, type), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || '语音生成失败');
-      if (currentAudioDate !== date || currentAudioType !== type) return;
-      player.src = summaryAudioUrl(date, type) + '&v=' + Date.now();
-      bar.style.display = 'block';
-      bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      window.toast?.success('语音版已生成');
-    } catch (err) {
-      window.toast?.error(err.message || '语音生成失败');
-    } finally {
-      audioGenerating = false;
-      if (button) button.disabled = false;
-    }
+    const ok = await summaryAudioPlayer.generate(date, type, button);
+    if (ok) summaryAudioPlayer.play();
   }
 
   // Show error state
   function showSummaryError(message) {
+    summaryAudioPlayer?.clear();
     document.getElementById('summaryLoading').style.display = 'none';
     document.getElementById('summaryEmpty').style.display = 'none';
     document.getElementById('summaryResult').style.display = 'none';

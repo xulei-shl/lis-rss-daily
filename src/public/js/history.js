@@ -23,6 +23,9 @@
   const modalBody = document.getElementById('modalBody');
 
   let dateCalendarPicker = null;
+  let currentAudioDate = '';
+  let currentAudioType = '';
+  let modalAudioPlayer = null;
 
   // Type labels
   const typeLabels = {
@@ -325,6 +328,7 @@
   // View summary detail
   async function viewSummary(date, summaryType, triggerEl) {
     lastActiveCard = triggerEl || document.activeElement;
+    modalAudioPlayer?.clear();
     const typeLabel = typeLabels[summaryType] || '综合';
     modalTitle.textContent = `每日总结 - ${date} (${typeLabel})`;
     
@@ -424,13 +428,38 @@
             </svg>
             <span>下载</span>
           </button>
+          <button class="summary-meta-action" id="speechAudioBtn" onclick="window.historyPage.handleSpeechAudio(this)" title="语音版">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <span>语音</span>
+          </button>
         </div>
+        <div class="summary-audio" id="modalSummaryAudio" hidden></div>
         <div class="summary-detail-content" data-full-content="${escapeHtml(fullContent)}">
           ${renderMarkdown(summary)}
           ${articlesData ? buildArticlesListHtml(articlesData, summaryType) : ''}
         </div>
       </div>
     `;
+    currentAudioDate = summaryData.summary_date;
+    currentAudioType = summaryType;
+    if (!modalAudioPlayer && window.SummaryAudio) {
+      modalAudioPlayer = window.SummaryAudio.create('#modalSummaryAudio');
+    }
+    modalAudioPlayer?.load(currentAudioDate, currentAudioType);
+  }
+
+  // 语音版播放与生成入口
+  async function handleSpeechAudio(button) {
+    if (!modalAudioPlayer || !currentAudioDate || !currentAudioType) return;
+    if (modalAudioPlayer.hasSource()) {
+      modalAudioPlayer.play();
+      return;
+    }
+    const ok = await modalAudioPlayer.generate(currentAudioDate, currentAudioType, button);
+    if (ok) modalAudioPlayer.play();
   }
 
   // Simple Markdown renderer
@@ -494,6 +523,7 @@
 
   // Close modal
   function closeModal() {
+    modalAudioPlayer?.pause();
     summaryModal.classList.remove('active');
     // 焦点还原至原本激活的卡片
     if (lastActiveCard && typeof lastActiveCard.focus === 'function') {
@@ -666,7 +696,8 @@
     viewSummary,
     copySummary,
     downloadSummary,
-    resetFilters
+    resetFilters,
+    handleSpeechAudio
   };
 
 })();

@@ -1,4 +1,4 @@
-<%- include('layout', { pageTitle: pageTitle, pageStyles: '<link rel="stylesheet" href="/css/pages/history.css">' ,
+<%- include('layout', { pageTitle: pageTitle, pageStyles: '<link rel="stylesheet" href="/css/pages/history.css"><link rel="stylesheet" href="/css/components/audio-player.css">' ,
   body: ` <!-- Page Header -->
   <div class="page-header">
     <h1 class="page-title"><span aria-hidden="true">📜</span> 历史总结</h1>
@@ -78,5 +78,6 @@
   </div>
 
   <script src="/js/components/calendar-picker.js"></script>
+  <script src="/js/components/summary-audio.js"></script>
   <script src="/js/history.js"></script>
   ` }) %>

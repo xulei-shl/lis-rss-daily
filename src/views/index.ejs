@@ -2,6 +2,7 @@
   <link rel="stylesheet" href="/css/pages/home.css">
   <link rel="stylesheet" href="/css/components/articles.css">
   <link rel="stylesheet" href="/css/components/daily-summary.css">
+  <link rel="stylesheet" href="/css/components/audio-player.css">
   <link rel="stylesheet" href="/css/components/rating.css">
 `, body: `
   <!-- Stats Section -->
@@ -115,10 +116,8 @@
           <!-- Result State -->
           <div class="summary-result" id="summaryResult" style="display: none;">
             <div class="summary-meta" id="summaryMeta"></div>
+            <div class="summary-audio" id="summaryAudio" hidden></div>
             <div class="summary-content markdown-content" id="summaryText"></div>
-            <div class="summary-audio" id="summaryAudio" style="display: none;">
-              <audio id="summaryAudioPlayer" controls preload="none"></audio>
-            </div>
           </div>
 
           <!-- Error State -->
@@ -212,6 +211,7 @@
 <!-- Page Script -->
 <script src="/js/rating.js"></script>
 <script src="/js/home.js"></script>
+<script src="/js/components/summary-audio.js"></script>
 <script src="/js/daily-summary.js"></script>
 
 <!-- Chat Widget -->
