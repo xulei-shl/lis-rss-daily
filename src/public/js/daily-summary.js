@@ -163,7 +163,10 @@
       // Update badge
       updateTypeBadge(type, data.article_count);
       
-      showSummaryResult(data.summary_date, data.article_count, data.summary_content, data.created_at, data.summary_type);
+      showSummaryResult(data.summary_date, data.article_count, data.summary_content, data.created_at, data.summary_type, {
+        audioAvailable: data.audioAvailable,
+        shareUrl: data.shareUrl,
+      });
     } catch (err) {
       console.error('Failed to load summary:', err);
       showSummaryError('加载失败，请重试');
@@ -207,7 +210,9 @@
       // Update badge
       updateTypeBadge(type, data.totalArticles);
       
-      showSummaryResult(data.date, data.totalArticles, data.summary, data.generatedAt, data.type);
+      showSummaryResult(data.date, data.totalArticles, data.summary, data.generatedAt, data.type, {
+        audioAvailable: false,
+      });
     } catch (err) {
       console.error('Failed to generate summary:', err);
       showSummaryError('生成失败，请重试');
@@ -254,9 +259,14 @@
   }
 
   // Show result state
-  async function showSummaryResult(date, articleCount, summary, generatedAt, summaryType) {
+  async function showSummaryResult(date, articleCount, summary, generatedAt, summaryType, meta = {}) {
+    const targetType = summaryType || currentSummaryType;
     currentAudioDate = date;
-    currentAudioType = summaryType || currentSummaryType;
+    currentAudioType = targetType;
+    const audioAvailable = meta.audioAvailable === true;
+    const shareHref = meta.shareUrl || (window.SummaryAudio && window.SummaryAudio.sharePath
+      ? window.SummaryAudio.sharePath(date, targetType)
+      : `/share/daily-summary/${encodeURIComponent(date)}/${encodeURIComponent(targetType)}`);
     document.getElementById('summaryLoading').style.display = 'none';
     document.getElementById('summaryEmpty').style.display = 'none';
     document.getElementById('summaryError').style.display = 'none';
@@ -325,13 +335,23 @@
         <span>重生成</span>
       </button>
       ` : ''}
-      <button class="summary-meta-action" id="speechAudioBtn" title="语音版">
+      <button class="summary-meta-action" id="speechAudioBtn" title="${audioAvailable ? '语音版已生成，可在下方播放' : '生成语音版'}"${audioAvailable ? ' disabled' : ''}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
           <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
         </svg>
-        <span>语音</span>
+        <span>${audioAvailable ? '语音已生成' : '语音'}</span>
       </button>
+      <a class="summary-meta-action" id="shareSummaryBtn" href="${escapeAttr(shareHref)}" target="_blank" rel="noopener" title="打开公开分享页">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="18" cy="5" r="3"></circle>
+          <circle cx="6" cy="12" r="3"></circle>
+          <circle cx="18" cy="19" r="3"></circle>
+          <path d="m8.59 13.51 6.83 3.98"></path>
+          <path d="m15.41 6.51-6.82 3.98"></path>
+        </svg>
+        <span>分享</span>
+      </a>
     `;
 
     // Re-attach event listeners to new buttons
@@ -342,7 +362,15 @@
     document.getElementById('summaryText').innerHTML = summaryHtml;
 
     // Setup themed audio player if voice version exists
-    summaryAudioPlayer?.load(currentAudioDate, currentAudioType);
+    const audioLoad = summaryAudioPlayer?.load(currentAudioDate, currentAudioType);
+    if (audioLoad) {
+      audioLoad.then(loaded => {
+        if (!loaded) return;
+        if (currentAudioDate !== date || currentAudioType !== targetType) return;
+        const btn = document.getElementById('speechAudioBtn');
+        if (btn) setAudioButtonState(btn, true);
+      });
+    }
 
     // Load and render articles list
     await loadAndRenderArticlesList(date, summaryType, summary);
@@ -399,6 +427,15 @@
     }
   }
 
+  // 已有音频时置灰语音按钮，避免重复生成
+  function setAudioButtonState(button, hasAudio) {
+    if (!button) return;
+    button.disabled = hasAudio;
+    const label = button.querySelector('span');
+    if (label) label.textContent = hasAudio ? '语音已生成' : '语音';
+    button.title = hasAudio ? '语音版已生成，可在下方播放' : '生成语音版';
+  }
+
   // 语音版播放与生成入口
   async function handleSpeechAudio(date, type, button) {
     if (!summaryAudioPlayer || !date || !type) return;
@@ -407,7 +444,10 @@
       return;
     }
     const ok = await summaryAudioPlayer.generate(date, type, button);
-    if (ok) summaryAudioPlayer.play();
+    if (ok) {
+      setAudioButtonState(button, true);
+      summaryAudioPlayer.play();
+    }
   }
 
   // Show error state
@@ -455,6 +495,14 @@
     const div = document.createElement('div');
     div.textContent = str;
     return div.innerHTML;
+  }
+
+  function escapeAttr(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }
 
   // Open history modal
@@ -556,7 +604,10 @@
       if (!res.ok) throw new Error('Failed to load summary');
 
       const data = await res.json();
-      showSummaryResult(data.summary_date, data.article_count, data.summary_content, data.created_at, data.summary_type);
+      showSummaryResult(data.summary_date, data.article_count, data.summary_content, data.created_at, data.summary_type, {
+        audioAvailable: data.audioAvailable,
+        shareUrl: data.shareUrl,
+      });
     } catch (err) {
       console.error('Failed to load summary:', err);
       showSummaryError('加载失败，请重试');

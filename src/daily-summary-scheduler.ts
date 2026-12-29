@@ -114,7 +114,7 @@ async function pushJournalAllToAll(result: DailySummaryResult, userId: number): 
 }
 
 /**
- * 依次推送：先推音频附件（独立于文本），再逐个推送各类型总结。
+ * 依次推送：先推音频（在线收听链接在前、附件在后，独立于文本），再逐个推送各类型总结。
  * 每一步独立捕获错误并等待间隔，失败或无内容都不影响下一步。
  */
 async function pushGeneratedResults(

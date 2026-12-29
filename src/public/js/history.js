@@ -384,6 +384,10 @@
     const fullContent = articlesText ? (summary + '\n\n' + articlesText) : summary;
 
     const typeLabel = typeLabels[summaryType] || '综合';
+    const audioAvailable = summaryData.audioAvailable === true;
+    const shareHref = summaryData.shareUrl || (window.SummaryAudio && window.SummaryAudio.sharePath
+      ? window.SummaryAudio.sharePath(summaryData.summary_date, summaryType)
+      : `/share/daily-summary/${encodeURIComponent(summaryData.summary_date)}/${encodeURIComponent(summaryType)}`);
 
     modalBody.innerHTML = `
       <div class="summary-detail">
@@ -428,13 +432,23 @@
             </svg>
             <span>下载</span>
           </button>
-          <button class="summary-meta-action" id="speechAudioBtn" onclick="window.historyPage.handleSpeechAudio(this)" title="语音版">
+          <button class="summary-meta-action" id="speechAudioBtn" onclick="window.historyPage.handleSpeechAudio(this)" title="${audioAvailable ? '语音版已生成，可在下方播放' : '生成语音版'}"${audioAvailable ? ' disabled' : ''}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
               <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
             </svg>
-            <span>语音</span>
+            <span>${audioAvailable ? '语音已生成' : '语音'}</span>
           </button>
+          <a class="summary-meta-action" id="shareSummaryBtn" href="${escapeAttr(shareHref)}" target="_blank" rel="noopener" title="打开公开分享页">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <path d="m8.59 13.51 6.83 3.98"></path>
+              <path d="m15.41 6.51-6.82 3.98"></path>
+            </svg>
+            <span>分享</span>
+          </a>
         </div>
         <div class="summary-audio" id="modalSummaryAudio" hidden></div>
         <div class="summary-detail-content" data-full-content="${escapeHtml(fullContent)}">
@@ -447,7 +461,24 @@
     currentAudioType = summaryType;
     // modalBody 每次都会重建，播放器必须绑定到新的容器节点
     modalAudioPlayer = window.SummaryAudio ? window.SummaryAudio.create('#modalSummaryAudio') : null;
-    modalAudioPlayer?.load(currentAudioDate, currentAudioType);
+    const audioLoad = modalAudioPlayer?.load(currentAudioDate, currentAudioType);
+    if (audioLoad) {
+      audioLoad.then(loaded => {
+        if (!loaded) return;
+        if (currentAudioDate !== summaryData.summary_date || currentAudioType !== summaryType) return;
+        const btn = document.getElementById('speechAudioBtn');
+        if (btn) setAudioButtonState(btn, true);
+      });
+    }
+  }
+
+  // 已有音频时置灰语音按钮，避免重复生成
+  function setAudioButtonState(button, hasAudio) {
+    if (!button) return;
+    button.disabled = hasAudio;
+    const label = button.querySelector('span');
+    if (label) label.textContent = hasAudio ? '语音已生成' : '语音';
+    button.title = hasAudio ? '语音版已生成，可在下方播放' : '生成语音版';
   }
 
   // 语音版播放与生成入口
@@ -458,7 +489,10 @@
       return;
     }
     const ok = await modalAudioPlayer.generate(currentAudioDate, currentAudioType, button);
-    if (ok) modalAudioPlayer.play();
+    if (ok) {
+      setAudioButtonState(button, true);
+      modalAudioPlayer.play();
+    }
   }
 
   // Simple Markdown renderer
@@ -495,6 +529,14 @@
     const div = document.createElement('div');
     div.textContent = str;
     return div.innerHTML;
+  }
+
+  function escapeAttr(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }
 
   // Format date helper

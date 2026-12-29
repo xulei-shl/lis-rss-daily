@@ -10,6 +10,7 @@
     pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>',
     sound: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>',
     mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>',
+    share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.59 13.51 6.83 3.98"></path><path d="m15.41 6.51-6.82 3.98"></path></svg>',
   };
 
   function audioUrl(date, type) {
@@ -18,6 +19,10 @@
 
   function generateUrl(date, type) {
     return `/api/daily-summary/${encodeURIComponent(date)}/audio/generate?type=${encodeURIComponent(type)}`;
+  }
+
+  function sharePath(date, type) {
+    return `/share/daily-summary/${encodeURIComponent(date)}/${encodeURIComponent(type)}`;
   }
 
   function formatTime(seconds) {
@@ -47,6 +52,7 @@
         <button type="button" class="audio-volume-btn" aria-label="静音" title="静音">${ICONS.sound}</button>
         <input type="range" class="audio-volume-range" min="0" max="1" step="0.05" value="1" aria-label="音量">
       </div>
+      <a class="audio-share-link" hidden target="_blank" rel="noopener" aria-label="打开公开分享页" title="打开公开分享页">${ICONS.share}<span>分享</span></a>
       <span class="audio-error" hidden>音频加载失败</span>
     `;
 
@@ -56,6 +62,7 @@
     const timeEl = root.querySelector('.audio-time');
     const volumeBtn = root.querySelector('.audio-volume-btn');
     const volumeRange = root.querySelector('.audio-volume-range');
+    const shareLink = root.querySelector('.audio-share-link');
     const errorEl = root.querySelector('.audio-error');
 
     let seq = 0;
@@ -101,6 +108,8 @@
       setProgress(0);
       timeEl.textContent = '0:00 / 0:00';
       root.hidden = true;
+      shareLink.hidden = true;
+      shareLink.removeAttribute('href');
       updatePlayState();
     }
 
@@ -171,6 +180,8 @@
           if (mySeq !== seq) return false;
           if (!res.ok) return false;
           audio.src = url;
+          shareLink.href = sharePath(date, type);
+          shareLink.hidden = false;
           root.hidden = false;
           return true;
         } catch (_) {
@@ -224,5 +235,6 @@
     create: createSummaryAudioPlayer,
     audioUrl,
     generateUrl,
+    sharePath,
   };
 })(window);

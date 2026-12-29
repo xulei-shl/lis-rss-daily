@@ -11,7 +11,7 @@
     sound: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>',
     mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>',
     back15: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">15</text></svg>',
-    forward15: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">15</text></svg>'
+    forward15: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none">15</text></svg>'
   };
 
   function formatTime(seconds) {
@@ -35,15 +35,12 @@
     container.innerHTML = [
       '<div class="share-player">',
       '  <audio preload="metadata"></audio>',
-      '  <div class="share-player-main">',
-      '    <button type="button" class="share-play-button" aria-label="播放语音" title="播放">' + ICONS.play + '</button>',
-      '    <div class="share-progress-block">',
-      '      <input type="range" class="share-progress" min="0" max="100" step="0.1" value="0" aria-label="播放进度">',
-      '      <div class="share-time-row">',
-      '        <span class="share-time" data-current>0:00</span>',
-      '        <span class="share-time-sep" aria-hidden="true">/</span>',
-      '        <span class="share-time" data-duration>' + formatTime(initialDuration) + '</span>',
-      '      </div>',
+      '  <button type="button" class="share-play-button" aria-label="播放语音" title="播放">' + ICONS.play + '</button>',
+      '  <div class="share-progress-block">',
+      '    <input type="range" class="share-progress" min="0" max="100" step="0.1" value="0" aria-label="播放进度">',
+      '    <div class="share-time-row">',
+      '      <span class="share-time" data-current>0:00</span>',
+      '      <span class="share-time" data-duration>' + formatTime(initialDuration) + '</span>',
       '    </div>',
       '  </div>',
       '  <div class="share-player-secondary">',

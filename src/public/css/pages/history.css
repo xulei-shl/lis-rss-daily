@@ -547,18 +547,32 @@
     color: var(--text-tertiary);
     font-family: var(--font-meta);
     font-size: var(--text-xs);
+    text-decoration: none;
     cursor: pointer;
     transition: color 150ms ease-out, border-color 150ms ease-out, background-color 150ms ease-out, transform 100ms ease-out;
 }
 
-.summary-meta-action:hover {
+.summary-meta-action:hover:not(:disabled) {
     color: var(--text-primary);
     border-color: var(--accent-primary);
     background: var(--accent-subtle);
 }
 
-.summary-meta-action:active {
+.summary-meta-action:active:not(:disabled) {
     transform: scale(0.95);
+}
+
+.summary-meta-action:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    border-color: var(--border);
+    background: transparent;
+}
+
+.summary-meta-action:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
 }
 
 .summary-meta-action.copied {

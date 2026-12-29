@@ -162,6 +162,44 @@
   pointer-events: auto;
 }
 
+.audio-share-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-meta);
+  font-size: var(--text-xs);
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+
+.audio-share-link[hidden] {
+  display: none !important;
+}
+
+.audio-share-link:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+  background: var(--accent-subtle);
+}
+
+.audio-share-link:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+.audio-share-link svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 .audio-error {
   font-size: var(--text-xs);
   color: var(--red);
@@ -176,12 +214,17 @@
   .audio-volume-range {
     display: none;
   }
+
+  .audio-share-link span {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .audio-play-btn,
   .audio-volume-btn,
-  .audio-volume-range {
+  .audio-volume-range,
+  .audio-share-link {
     transition: none !important;
   }
 }

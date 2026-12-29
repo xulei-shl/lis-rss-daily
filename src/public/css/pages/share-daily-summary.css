@@ -274,6 +274,7 @@ body.share-page {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-top: 4px;
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
@@ -294,26 +295,29 @@ body.share-page {
 
 /* Custom audio player */
 .share-audio {
-  min-height: 112px;
+  min-height: 0;
+}
+
+.share-player > audio {
+  display: none;
 }
 
 .share-player {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 12px;
+  padding: 18px 20px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
 
-.share-player-main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
 .share-play-button {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
   width: 56px;
   height: 56px;
   flex-shrink: 0;
@@ -345,11 +349,12 @@ body.share-page {
 }
 
 .share-progress-block {
-  flex: 1;
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .share-progress {
@@ -402,7 +407,7 @@ body.share-page {
 
 .share-time-row {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
@@ -411,17 +416,15 @@ body.share-page {
   font-variant-numeric: tabular-nums;
 }
 
-.share-time-sep {
-  opacity: 0.6;
-}
-
 .share-player-secondary {
+  grid-column: 2;
+  grid-row: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
@@ -479,6 +482,7 @@ body.share-page {
 }
 
 .share-audio-message {
+  grid-column: 1 / -1;
   margin: 0;
   color: var(--red);
   font-size: var(--text-sm);
@@ -862,11 +866,9 @@ body.share-page {
   }
 
   .share-player {
+    grid-template-columns: 48px minmax(0, 1fr);
+    column-gap: 12px;
     padding: 14px;
-  }
-
-  .share-player-main {
-    gap: 12px;
   }
 
   .share-play-button {

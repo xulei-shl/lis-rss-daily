@@ -122,7 +122,7 @@ class WeChatNotifier {
 
   /**
    * 发送每日总结音频附件到所有配置了 daily_audio 的 webhook。
-   * 传入 share 时在同一次推送中附带公开分享链接消息（企业微信文件消息无法带文案）。
+   * 传入 share 时先推送公开分享链接消息，再推送音频附件（企业微信文件消息无法带文案）。
    * 独立于文本推送；上传失败或文件过大时不抛错，仅返回是否至少成功送达一项。
    */
   async sendDailyAudio(
@@ -168,6 +168,24 @@ class WeChatNotifier {
     for (const webhook of webhooks) {
       const client = new WeChatClient(webhook.url);
 
+      // 先推送在线收听链接，再推送音频附件
+      if (shareMessage) {
+        try {
+          const success = await client.sendMarkdown(shareMessage);
+          if (success) {
+            linkSuccessCount++;
+            log.info({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Daily audio share link sent to WeChat');
+          } else {
+            log.warn({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Failed to send daily audio share link to WeChat');
+          }
+        } catch (error) {
+          log.error(
+            { webhookId: webhook.id, webhookName: webhook.name, userId, date, type, error: error instanceof Error ? error.message : String(error) },
+            'Failed to send daily audio share link to WeChat'
+          );
+        }
+      }
+
       if (buffer) {
         try {
           const mediaId = await client.uploadMedia('file', buffer, filename);
@@ -182,23 +200,6 @@ class WeChatNotifier {
           log.error(
             { webhookId: webhook.id, webhookName: webhook.name, userId, date, type, error: error instanceof Error ? error.message : String(error) },
             'Failed to send daily audio to WeChat'
-          );
-        }
-      }
-
-      if (shareMessage) {
-        try {
-          const success = await client.sendMarkdown(shareMessage);
-          if (success) {
-            linkSuccessCount++;
-            log.info({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Daily audio share link sent to WeChat');
-          } else {
-            log.warn({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Failed to send daily audio share link to WeChat');
-          }
-        } catch (error) {
-          log.error(
-            { webhookId: webhook.id, webhookName: webhook.name, userId, date, type, error: error instanceof Error ? error.message : String(error) },
-            'Failed to send daily audio share link to WeChat'
           );
         }
       }

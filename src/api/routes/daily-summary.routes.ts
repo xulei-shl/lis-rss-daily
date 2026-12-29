@@ -4,6 +4,8 @@
 
 import express from 'express';
 import { generateSummaryAudio, resolveSummaryAudioFile } from '../../tts/service.js';
+import { buildDailySummaryShareUrl, isShareSummaryType } from '../../share/daily-summary-share.js';
+import type { DailySummariesSelection } from '../../db.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { requireAuth, requireCliAuth, requireWriteAccess } from '../../middleware/auth.js';
 import { logger } from '../../logger.js';
@@ -26,6 +28,23 @@ function parseSummaryType(typeParam: unknown): SummaryType | undefined {
   return VALID_SUMMARY_TYPES.includes(typeParam as SummaryType) 
     ? (typeParam as SummaryType) 
     : undefined;
+}
+
+/**
+ * 为总结接口补充前端展示所需的公开分享信息：
+ * - audioAvailable：当前音频文件是否有效（与分享页/音频接口同一套校验）
+ * - shareUrl：公开分享页地址（按 PUBLIC_BASE_URL 生成，前端直接用于跳转）
+ */
+function withSummaryShareMeta(summary: DailySummariesSelection) {
+  const audio = resolveSummaryAudioFile(summary);
+  const shareUrl = isShareSummaryType(summary.summary_type)
+    ? buildDailySummaryShareUrl(summary.summary_date, summary.summary_type)
+    : undefined;
+  return {
+    ...summary,
+    audioAvailable: audio.ok,
+    shareUrl,
+  };
 }
 
 /**
@@ -85,7 +104,7 @@ router.get('/daily-summary/today', requireAuth, async (req: AuthRequest, res) =>
       return;
     }
 
-    res.json(summary);
+    res.json(withSummaryShareMeta(summary));
   } catch (error) {
     log.error({ error, userId: req.userId }, 'Failed to get today summary');
     res.status(500).json({ error: 'Failed to get today summary' });
@@ -172,6 +191,8 @@ router.post('/daily-summary/:date/audio/generate', requireAuth, requireWriteAcce
     res.json({
       seconds: result.seconds,
       cached: result.cached,
+      audioAvailable: true,
+      shareUrl: buildDailySummaryShareUrl(dateParam, type),
       url: `/api/daily-summary/${encodeURIComponent(dateParam)}/audio?type=${encodeURIComponent(type)}`,
     });
   } catch (error) {
@@ -204,7 +225,7 @@ router.get('/daily-summary/:date', requireAuth, async (req: AuthRequest, res) =>
         res.status(404).json({ error: '总结不存在' });
         return;
       }
-      res.json(summary);
+      res.json(withSummaryShareMeta(summary));
       return;
     }
 
@@ -222,7 +243,7 @@ router.get('/daily-summary/:date', requireAuth, async (req: AuthRequest, res) =>
       return;
     }
 
-    res.json(summary);
+    res.json(withSummaryShareMeta(summary));
   } catch (error) {
     log.error({ error, userId: req.userId }, 'Failed to get daily summary');
     res.status(500).json({ error: 'Failed to get daily summary' });
@@ -576,7 +597,7 @@ router.get('/daily-summary/insights/latest', requireAuth, async (req: AuthReques
       return;
     }
 
-    res.json(summary);
+    res.json(withSummaryShareMeta(summary));
   } catch (error) {
     log.error({ error, userId: req.userId }, 'Failed to get latest insights summary');
     res.status(500).json({ error: 'Failed to get latest insights summary' });
