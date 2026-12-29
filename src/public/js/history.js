@@ -445,9 +445,8 @@
     `;
     currentAudioDate = summaryData.summary_date;
     currentAudioType = summaryType;
-    if (!modalAudioPlayer && window.SummaryAudio) {
-      modalAudioPlayer = window.SummaryAudio.create('#modalSummaryAudio');
-    }
+    // modalBody 每次都会重建，播放器必须绑定到新的容器节点
+    modalAudioPlayer = window.SummaryAudio ? window.SummaryAudio.create('#modalSummaryAudio') : null;
     modalAudioPlayer?.load(currentAudioDate, currentAudioType);
   }
 
