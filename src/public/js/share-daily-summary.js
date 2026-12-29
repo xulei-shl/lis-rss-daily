@@ -35,11 +35,11 @@
     container.innerHTML = [
       '<div class="share-player">',
       '  <audio preload="metadata"></audio>',
-      '  <button type="button" class="share-play-button" aria-label="播放语音" title="播放">' + ICONS.play + '</button>',
-      '  <div class="share-progress-block">',
-      '    <input type="range" class="share-progress" min="0" max="100" step="0.1" value="0" aria-label="播放进度">',
-      '    <div class="share-time-row">',
+      '  <div class="share-player-main">',
+      '    <button type="button" class="share-play-button" aria-label="播放语音" title="播放">' + ICONS.play + '</button>',
+      '    <div class="share-progress-block">',
       '      <span class="share-time" data-current>0:00</span>',
+      '      <input type="range" class="share-progress" min="0" max="100" step="0.1" value="0" aria-label="播放进度">',
       '      <span class="share-time" data-duration>' + formatTime(initialDuration) + '</span>',
       '    </div>',
       '  </div>',
@@ -239,7 +239,6 @@
 
   function initActions() {
     var copyBtn = document.getElementById('shareCopyLink');
-    var nativeBtn = document.getElementById('shareNativeButton');
     var statusEl = document.getElementById('shareActionStatus');
     var statusTimer = null;
 
@@ -278,21 +277,6 @@
           .catch(function () {
             setStatus('复制失败，请手动复制地址栏链接', true);
           });
-      });
-    }
-
-    if (nativeBtn && typeof navigator.share === 'function') {
-      nativeBtn.hidden = false;
-      nativeBtn.addEventListener('click', function () {
-        navigator.share({
-          title: document.title,
-          url: getShareUrl()
-        }).then(function () {
-          setStatus('已打开分享', false);
-        }).catch(function (error) {
-          if (error && error.name === 'AbortError') return;
-          setStatus('分享不可用，请复制链接', true);
-        });
       });
     }
   }

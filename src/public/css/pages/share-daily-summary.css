@@ -22,7 +22,8 @@ body.share-page {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
   padding: 14px max(20px, calc((100vw - 1120px) / 2));
   background: var(--bg-surface);
   border-top: 3px solid var(--accent-primary);
@@ -32,9 +33,13 @@ body.share-page {
 .share-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
   color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.2;
   text-decoration: none;
 }
 
@@ -42,44 +47,15 @@ body.share-page {
   color: var(--text-primary);
 }
 
-.share-brand-mark {
-  width: 34px;
-  height: 34px;
+.share-brand-logo {
+  height: 32px;
+  width: auto;
   flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--accent-primary);
-  color: var(--bg-surface);
-  font-family: var(--font-heading);
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1;
+  border-radius: 4px;
 }
 
-.share-brand-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+.share-brand-name {
   min-width: 0;
-}
-
-.share-brand-text strong {
-  font-family: var(--font-heading);
-  font-size: var(--text-xl);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-}
-
-.share-brand-text span {
-  font-family: var(--font-meta);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
   white-space: nowrap;
 }
 
@@ -87,6 +63,7 @@ body.share-page {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
   padding: 8px 12px;
   border-radius: var(--radius-full);
   color: var(--accent-primary);
@@ -303,21 +280,23 @@ body.share-page {
 }
 
 .share-player {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: center;
-  column-gap: 16px;
-  row-gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
   padding: 18px 20px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
 
+.share-player-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
 .share-play-button {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  align-self: center;
   width: 56px;
   height: 56px;
   flex-shrink: 0;
@@ -349,19 +328,45 @@ body.share-page {
 }
 
 .share-progress-block {
-  grid-column: 2;
-  grid-row: 1;
+  flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.share-time {
+  flex-shrink: 0;
+  min-width: 5ch;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.share-time[data-current] {
+  text-align: right;
+}
+
+.share-time[data-duration] {
+  text-align: left;
 }
 
 .share-progress {
   --share-progress: 0%;
   -webkit-appearance: none;
   appearance: none;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.share-progress::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: var(--radius-full);
   background: linear-gradient(
@@ -371,13 +376,25 @@ body.share-page {
     var(--border-strong) var(--share-progress),
     var(--border-strong) 100%
   );
-  cursor: pointer;
+}
+
+.share-progress::-moz-range-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    to right,
+    var(--accent-primary) 0%,
+    var(--accent-primary) var(--share-progress),
+    var(--border-strong) var(--share-progress),
+    var(--border-strong) 100%
+  );
 }
 
 .share-progress::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 14px;
   height: 14px;
+  margin-top: -4px;
   border: 2px solid var(--bg-surface);
   border-radius: 50%;
   background: var(--accent-primary);
@@ -405,49 +422,34 @@ body.share-page {
   outline-offset: 3px;
 }
 
-.share-time-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
 .share-player-secondary {
-  grid-column: 2;
-  grid-row: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
 }
 
 .share-transport,
 .share-toolbelt {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .share-icon-button {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 100ms ease-out;
 }
 
 .share-icon-button:hover {
@@ -456,15 +458,19 @@ body.share-page {
   color: var(--text-primary);
 }
 
+.share-icon-button:active {
+  transform: scale(0.96);
+}
+
 .share-icon-button svg {
   width: 18px;
   height: 18px;
 }
 
 .share-pill-button {
-  min-width: 48px;
-  height: 32px;
-  padding: 0 12px;
+  min-width: 52px;
+  height: 40px;
+  padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
   background: var(--bg-surface);
@@ -472,6 +478,7 @@ body.share-page {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
@@ -482,7 +489,6 @@ body.share-page {
 }
 
 .share-audio-message {
-  grid-column: 1 / -1;
   margin: 0;
   color: var(--red);
   font-size: var(--text-sm);
@@ -866,9 +872,16 @@ body.share-page {
   }
 
   .share-player {
-    grid-template-columns: 48px minmax(0, 1fr);
-    column-gap: 12px;
+    gap: var(--space-3);
     padding: 14px;
+  }
+
+  .share-player-main {
+    gap: var(--space-3);
+  }
+
+  .share-progress-block {
+    gap: var(--space-2);
   }
 
   .share-play-button {

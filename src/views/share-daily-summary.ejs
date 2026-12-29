@@ -12,6 +12,9 @@
   <meta property="og:url" content="<%= canonicalUrl %>">
   <meta name="theme-color" content="#1a4d7a">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <% if (process.env.NODE_ENV === 'production') { %>
     <link rel="stylesheet" href="/css/main.bundle.min.css">
   <% } else { %>
@@ -24,11 +27,8 @@
 
   <header class="share-topbar">
     <a class="share-brand" href="<%= lisRssUrl %>" aria-label="返回 LIS-RSS 首页">
-      <span class="share-brand-mark" aria-hidden="true">R</span>
-      <span class="share-brand-text">
-        <strong>LIS-RSS</strong>
-        <span>Literature Tracker</span>
-      </span>
+      <img src="/images/logo.png" alt="Logo" class="share-brand-logo">
+      <span class="share-brand-name">LIS-RSS Literature Tracker</span>
     </a>
     <a class="share-topbar-link" href="<%= lisRssUrl %>">
       <span>打开 LIS-RSS</span>
@@ -115,16 +115,6 @@
                 <path d="M5 15V5a2 2 0 0 1 2-2h10"></path>
               </svg>
               <span>复制分享链接</span>
-            </button>
-            <button type="button" class="share-ghost-button" id="shareNativeButton" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="18" cy="5" r="3"></circle>
-                <circle cx="6" cy="12" r="3"></circle>
-                <circle cx="18" cy="19" r="3"></circle>
-                <path d="m8.59 13.51 6.83 3.98"></path>
-                <path d="m15.41 6.51-6.82 3.98"></path>
-              </svg>
-              <span>分享</span>
             </button>
             <span class="share-action-status" id="shareActionStatus" role="status" aria-live="polite"></span>
           </div>
