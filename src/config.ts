@@ -10,6 +10,7 @@ import { floatEnv, intEnv } from './utils/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const dataDir = path.dirname(process.env.DATABASE_PATH ? path.resolve(process.env.DATABASE_PATH) : path.join(process.cwd(), 'data', 'rss-tracker.db'));
 
 export interface Config {
   // Server
@@ -50,6 +51,24 @@ export interface Config {
   dailySummaryEnabled: boolean;
   dailySummarySchedule: string;
   dailySummaryTypes: string[];
+
+  // Local TTS (daily summary audio)
+  ttsEnabled: boolean;
+  ttsProvider: 'neutts' | 'pokka';
+  ttsModel: string;
+  ttsVoice: string;
+  ttsLanguage: string;
+  ttsModelDir: string;
+  ttsNeuttsDir?: string;
+  ttsPokkaDir?: string;
+  ttsVenvDir: string;
+  ttsPython: string;
+  ttsPythonPath: string;
+  ttsBackend: string;
+  ttsThreads: number;
+  ttsSeed: number;
+  ttsTemperature: number;
+  ttsTimeoutMs: number;
 
   // Insights
   insightsEnabled: boolean;
@@ -261,6 +280,24 @@ function getConfig(): Config {
     dailySummaryEnabled: process.env.DAILY_SUMMARY_ENABLED !== 'false',
     dailySummarySchedule: process.env.DAILY_SUMMARY_SCHEDULE || '0 7 * * *',
     dailySummaryTypes: (process.env.DAILY_SUMMARY_TYPES || 'journal,blog_news,journal_all').split(','),
+
+    // Local TTS (每日总结语音版，默认关闭，显式开启后才生成)
+    ttsEnabled: process.env.DAILY_SUMMARY_TTS_ENABLED === 'true',
+    ttsProvider: (process.env.TTS_PROVIDER || 'neutts').trim().toLowerCase() === 'pokka' ? 'pokka' : 'neutts',
+    ttsModel: process.env.TTS_MODEL || '',
+    ttsVoice: process.env.TTS_VOICE || '',
+    ttsLanguage: process.env.TTS_LANGUAGE || 'zh',
+    ttsModelDir: process.env.TTS_MODEL_DIR || path.join(dataDir, 'tts-models'),
+    ttsNeuttsDir: process.env.TTS_NEUTTS_DIR || undefined,
+    ttsPokkaDir: process.env.TTS_POKKA_DIR || undefined,
+    ttsVenvDir: process.env.TTS_VENV_DIR || path.join(dataDir, 'tts-venv'),
+    ttsPython: process.env.TTS_PYTHON || '',
+    ttsPythonPath: process.env.TTS_PYTHON_PATH || '',
+    ttsBackend: process.env.TTS_BACKEND || 'cpu',
+    ttsThreads: intEnv(process.env.TTS_THREADS, 0, 0),
+    ttsSeed: intEnv(process.env.TTS_SEED, 42, 0),
+    ttsTemperature: floatEnv(process.env.TTS_TEMPERATURE, 0.25, 0),
+    ttsTimeoutMs: intEnv(process.env.TTS_TIMEOUT_MS, 600000, 10000),
 
     // Insights
     insightsEnabled: process.env.INSIGHTS_ENABLED !== 'false',

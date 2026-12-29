@@ -248,6 +248,11 @@ export interface DailySummariesTable {
   article_count: number;
   summary_content: string;
   articles_data: string;
+  broadcast_text: string | null;
+  source_hash: string | null;
+  audio_path: string | null;
+  audio_seconds: number | null;
+  audio_generated_at: string | null;
   created_at: Generated<string>;
 }
 

@@ -3,6 +3,10 @@
  */
 
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cacheFileName, sourceHash, ttsCacheDir } from '../../tts/cache.js';
+import { generateSummaryAudio } from '../../tts/service.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { requireAuth, requireCliAuth, requireWriteAccess } from '../../middleware/auth.js';
 import { logger } from '../../logger.js';
@@ -111,6 +115,91 @@ router.get('/daily-summary/history', requireAuth, async (req: AuthRequest, res) 
   } catch (error) {
     log.error({ error, userId: req.userId }, 'Failed to get daily summary history');
     res.status(500).json({ error: 'Failed to get daily summary history' });
+  }
+});
+
+/**
+ * GET /api/daily-summary/:date/audio
+ * 获取指定日期总结的语音版（支持 Range 拖动播放）
+ */
+router.get('/daily-summary/:date/audio', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const dateParam = Array.isArray(req.params.date) ? req.params.date[0] : req.params.date;
+    const rawType = req.query.type;
+    const parsedType = parseSummaryType(rawType);
+    if (rawType !== undefined && rawType !== '' && !parsedType) {
+      res.status(400).json({ error: '无效的总结类型' });
+      return;
+    }
+    const type = parsedType ?? 'journal';
+    const summary = await dailySummaryService.getDailySummaryByDate(req.effectiveUserId!, dateParam, type);
+
+    if (
+      !summary?.audio_path
+      || !summary.broadcast_text
+      || summary.source_hash !== sourceHash(summary.summary_content)
+      || !fs.existsSync(summary.audio_path)
+    ) {
+      res.status(404).json({ error: '语音版尚未生成' });
+      return;
+    }
+    const expectedFile = cacheFileName({
+      engine: config.ttsProvider,
+      model: config.ttsModel,
+      voice: config.ttsVoice,
+      language: config.ttsLanguage,
+      seed: config.ttsSeed,
+      temperature: config.ttsTemperature,
+    }, summary.broadcast_text);
+    if (path.basename(summary.audio_path) !== expectedFile) {
+      res.status(404).json({ error: '语音版已过期，请重新生成' });
+      return;
+    }
+    const file = path.resolve(summary.audio_path);
+    const cacheDir = path.resolve(ttsCacheDir());
+    if (!file.startsWith(cacheDir + path.sep)) {
+      res.status(403).json({ error: '音频路径无效' });
+      return;
+    }
+    const safeDate = String(dateParam).replace(/[^0-9A-Za-z_.~-]/g, '_');
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `inline; filename="daily-summary-${safeDate}.wav"`);
+    res.sendFile(file, err => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: '语音版不可用' });
+      } else if (err) {
+        log.warn({ err, file }, 'Failed to stream daily summary audio');
+      }
+    });
+  } catch (error) {
+    log.error({ error, userId: req.userId }, 'Failed to get daily summary audio');
+    res.status(500).json({ error: 'Failed to get daily summary audio' });
+  }
+});
+
+/**
+ * POST /api/daily-summary/:date/audio/generate
+ * 手动生成/刷新指定总结的语音版（本地 TTS）
+ */
+router.post('/daily-summary/:date/audio/generate', requireAuth, requireWriteAccess, async (req: AuthRequest, res) => {
+  try {
+    const dateParam = Array.isArray(req.params.date) ? req.params.date[0] : req.params.date;
+    const type = parseSummaryType(req.body?.type) || parseSummaryType(req.query.type) || 'journal';
+    const result = await generateSummaryAudio({ userId: req.userId!, date: dateParam, type, force: true });
+    if (!result) {
+      res.status(404).json({ error: '总结不存在' });
+      return;
+    }
+    res.json({
+      seconds: result.seconds,
+      cached: result.cached,
+      url: `/api/daily-summary/${encodeURIComponent(dateParam)}/audio?type=${encodeURIComponent(type)}`,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to generate daily summary audio';
+    log.error({ error, userId: req.userId }, 'Failed to generate daily summary audio');
+    res.status(500).json({ error: message });
   }
 });
 

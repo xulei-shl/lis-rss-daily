@@ -55,6 +55,7 @@ const DEFAULT_PROMPT_CONFIG: Record<
   daily_summary: { fileName: 'daily_summary.md', name: '默认当日总结提示词' },
   daily_summary_journal: { fileName: 'daily_summary_journal.md', name: '默认期刊类每日总结提示词' },
   daily_summary_blog_news: { fileName: 'daily_summary_blog_news.md', name: '默认资讯类每日总结提示词' },
+  daily_summary_broadcast: { fileName: 'daily_summary_broadcast.md', name: '每日总结口播稿提示词' },
   insights: { fileName: 'insights.md', name: '默认洞察报告提示词' },
   email_parse: { fileName: 'email_parse.md', name: '默认邮件文章解析提示词' },
   cluster_facet: { fileName: 'cluster_facet.md', name: '默认主题聚类切面抽取提示词' },
@@ -148,7 +149,7 @@ export function renderSystemPrompt(
   for (const [key, value] of Object.entries(variables)) {
     if (value === undefined || value === null) continue;
     const pattern = new RegExp(`{{\\s*${escapeRegExp(key)}\\s*}}`, 'g');
-    output = output.replace(pattern, String(value));
+    output = output.replace(pattern, () => String(value));
   }
   return output;
 }

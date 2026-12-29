@@ -415,6 +415,11 @@ CREATE TABLE IF NOT EXISTS daily_summaries (
   article_count INTEGER NOT NULL,
   summary_content TEXT NOT NULL,
   articles_data TEXT NOT NULL,
+  broadcast_text TEXT,
+  source_hash TEXT,
+  audio_path TEXT,
+  audio_seconds REAL,
+  audio_generated_at DATETIME,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   UNIQUE(user_id, summary_date, summary_type)

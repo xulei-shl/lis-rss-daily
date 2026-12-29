@@ -12,6 +12,7 @@ import { logger } from '../logger.js';
 import { getUserTimezone, buildUtcRangeFromLocalDate, getUserLocalDate } from './timezone.js';
 import { SOURCE_TYPE_PRIORITY } from '../constants/source-types.js';
 import type { SourceType } from '../constants/source-types.js';
+import { triggerSummaryAudio } from '../tts/service.js';
 
 const log = logger.child({ module: 'daily-summary-repository' });
 
@@ -258,11 +259,19 @@ export async function saveDailySummary(input: SaveDailySummaryInput): Promise<vo
         article_count: articleCount,
         summary_content: summaryContent,
         articles_data: articlesJson,
+        // 总结内容变化后旧口播稿/音频立即失效，避免旧音频冒充新总结
+        broadcast_text: null,
+        source_hash: null,
+        audio_path: null,
+        audio_seconds: null,
+        audio_generated_at: null,
       })
     )
     .execute();
 
   log.info({ userId, date, type, articleCount }, 'Daily summary saved');
+  // 总结保存后异步生成本地语音版（未启用或失败不影响文本推送）
+  triggerSummaryAudio({ userId, date, type });
 }
 
 /**

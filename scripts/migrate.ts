@@ -1372,6 +1372,25 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
     continue;
   }
 
+  // ============================================================
+  // 066: 每日总结语音版（口播稿与音频元数据）
+  // ============================================================
+  if (file === '066_add_daily_summary_audio.sql') {
+    const statements = fs
+      .readFileSync(fullPath, 'utf-8')
+      .replace(/--[^\n]*/g, '')
+      .split(';')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    for (const statement of statements) {
+      const alterMatch = statement.match(/^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)/i);
+      if (alterMatch && hasColumn(db, alterMatch[1], alterMatch[2])) continue;
+      db.exec(statement + ';');
+    }
+    console.log('      → Added daily summary audio columns');
+    continue;
+  }
+
 	  // 其他迁移脚本已包含在 001_init.sql 中
 	  console.log('      → Skipped (included in 001_init.sql)');
       } catch (error) {

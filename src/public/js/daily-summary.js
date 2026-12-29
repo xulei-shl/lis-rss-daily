@@ -26,6 +26,8 @@
 
   // Current state
   let currentSummaryType = 'journal';
+  let currentAudioDate = '';
+  let currentAudioType = 'journal';
   let summaryCache = {
     journal: null,
     blog_news: null,
@@ -250,6 +252,8 @@
 
   // Show result state
   async function showSummaryResult(date, articleCount, summary, generatedAt, summaryType) {
+    currentAudioDate = date;
+    currentAudioType = summaryType;
     document.getElementById('summaryLoading').style.display = 'none';
     document.getElementById('summaryEmpty').style.display = 'none';
     document.getElementById('summaryError').style.display = 'none';
@@ -318,6 +322,13 @@
         <span>重生成</span>
       </button>
       ` : ''}
+      <button class="summary-meta-action" id="speechAudioBtn" title="语音版">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        </svg>
+        <span>语音</span>
+      </button>
     `;
 
     // Re-attach event listeners to new buttons
@@ -326,6 +337,9 @@
     // Render summary content
     const summaryHtml = renderMarkdown(summary);
     document.getElementById('summaryText').innerHTML = summaryHtml;
+
+    // Setup audio player if voice version exists
+    setupSummaryAudio(date, summaryType);
 
     // Load and render articles list
     await loadAndRenderArticlesList(date, summaryType, summary);
@@ -336,6 +350,7 @@
     const copyBtn = document.getElementById('copySummaryBtn');
     const downloadBtn = document.getElementById('downloadSummaryBtn');
     const regenerateBtn = document.getElementById('regenerateBtn');
+    const speechAudioBtn = document.getElementById('speechAudioBtn');
 
     if (copyBtn) {
       copyBtn.onclick = async () => {
@@ -374,6 +389,81 @@
       regenerateBtn.onclick = async () => {
         await generateDailySummary(currentSummaryType);
       };
+    }
+
+    if (speechAudioBtn) {
+      speechAudioBtn.onclick = () => handleSpeechAudio(currentAudioDate, currentAudioType);
+    }
+  }
+
+  // 语音版地址与生成入口
+  function summaryAudioUrl(date, type) {
+    return `/api/daily-summary/${encodeURIComponent(date)}/audio?type=${encodeURIComponent(type)}`;
+  }
+
+  function summaryAudioGenerateUrl(date, type) {
+    return `/api/daily-summary/${encodeURIComponent(date)}/audio/generate?type=${encodeURIComponent(type)}`;
+  }
+
+  let audioSetupSeq = 0;
+  let audioGenerating = false;
+
+  async function setupSummaryAudio(date, type) {
+    const bar = document.getElementById('summaryAudio');
+    const player = document.getElementById('summaryAudioPlayer');
+    if (!bar || !player) return;
+    const seq = ++audioSetupSeq;
+    bar.style.display = 'none';
+    player.removeAttribute('src');
+    player.load();
+    try {
+      const url = summaryAudioUrl(date, type);
+      const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+      if (seq !== audioSetupSeq || currentAudioDate !== date || currentAudioType !== type) return;
+      if (res.ok) {
+        player.src = url;
+        bar.style.display = 'block';
+      }
+    } catch (_) {
+      // 语音版未生成时保持隐藏
+    }
+  }
+
+  async function handleSpeechAudio(date, type) {
+    const bar = document.getElementById('summaryAudio');
+    const player = document.getElementById('summaryAudioPlayer');
+    const button = document.getElementById('speechAudioBtn');
+    if (!date || !bar || !player) return;
+    if (player.getAttribute('src')) {
+      bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+    if (window.isReadOnly) {
+      window.toast?.info('语音版尚未生成');
+      return;
+    }
+    if (audioGenerating) return;
+    audioGenerating = true;
+    if (button) button.disabled = true;
+    try {
+      window.toast?.info('正在生成语音版，请稍候…');
+      const res = await fetch(summaryAudioGenerateUrl(date, type), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '语音生成失败');
+      if (currentAudioDate !== date || currentAudioType !== type) return;
+      player.src = summaryAudioUrl(date, type) + '&v=' + Date.now();
+      bar.style.display = 'block';
+      bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      window.toast?.success('语音版已生成');
+    } catch (err) {
+      window.toast?.error(err.message || '语音生成失败');
+    } finally {
+      audioGenerating = false;
+      if (button) button.disabled = false;
     }
   }
 
