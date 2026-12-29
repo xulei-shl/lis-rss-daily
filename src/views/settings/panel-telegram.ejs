@@ -115,7 +115,7 @@
       <div class="form-group">
         <label>推送类型</label>
         <div class="checkbox-group">
-          <% (pushTypes || []).forEach(function(type) { %>
+          <% (pushTypes || []).filter(function(type) { return type.channel !== 'wechat'; }).forEach(function(type) { %>
             <label>
               <input type="checkbox" data-push-type="<%= type.key %>" <%= type.defaultEnabled ? 'checked' : '' %>>
               接收<%= type.label %>

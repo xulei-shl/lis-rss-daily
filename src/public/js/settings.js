@@ -1799,7 +1799,7 @@ let telegramChats = [];
 // Track if credentials are already configured (exist in database)
 let hasExistingCredentials = false;
 
-const PUSH_TYPES = window.PUSH_TYPES || [];
+const PUSH_TYPES = (window.PUSH_TYPES || []).filter(type => type.channel !== 'wechat');
 
 function getTelegramPushCheckbox(key) {
   return document.querySelector(`#telegramChatForm [data-push-type="${key}"]`);

@@ -14,6 +14,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     telegramKey: 'dailySummaryJournal',
     column: 'daily_summary_journal',
     defaultEnabled: true,
+    channel: 'all',
   },
   {
     key: 'daily_summary_blog_news',
@@ -23,6 +24,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     telegramKey: 'dailySummaryBlogNews',
     column: 'daily_summary_blog_news',
     defaultEnabled: true,
+    channel: 'all',
   },
   {
     key: 'journal_all',
@@ -32,6 +34,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     telegramKey: 'journalAll',
     column: 'journal_all',
     defaultEnabled: true,
+    channel: 'all',
   },
   {
     key: 'new_articles',
@@ -41,6 +44,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     telegramKey: 'newArticles',
     column: 'new_articles',
     defaultEnabled: true,
+    channel: 'all',
   },
   {
     key: 'insights',
@@ -50,6 +54,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     telegramKey: 'insights',
     column: 'insights',
     defaultEnabled: true,
+    channel: 'all',
   },
   {
     key: 'pdf_summary',
@@ -59,6 +64,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     telegramKey: 'pdfSummary',
     column: 'pdf_summary',
     defaultEnabled: true,
+    channel: 'all',
   },
   {
     key: 'health_alert',
@@ -69,12 +75,29 @@ export const PUSH_TYPE_DEFINITIONS = [
     column: 'health_alert',
     // 系统告警默认不开启，由用户显式勾选，避免新增接收者被动收到运维告警
     defaultEnabled: false,
+    channel: 'all',
+  },
+  {
+    key: 'daily_audio',
+    label: '每日音频',
+    tagLabel: '每日音频',
+    tagClass: 'daily-audio',
+    telegramKey: 'dailyAudio',
+    column: 'daily_audio',
+    // 音频附件仅通过企业微信推送，默认不开启，避免影响已有 webhook
+    defaultEnabled: false,
+    channel: 'wechat',
   },
 ] as const;
 
 export type PushType = (typeof PUSH_TYPE_DEFINITIONS)[number]['key'];
 export type PushTypeDefinition = (typeof PUSH_TYPE_DEFINITIONS)[number];
-export type TelegramPushField = (typeof PUSH_TYPE_DEFINITIONS)[number]['telegramKey'];
+
+/** Telegram 推送类型：排除仅支持企业微信的类型 */
+export type TelegramPushTypeDefinition = Extract<PushTypeDefinition, { channel: 'all' }>;
+export const TELEGRAM_PUSH_TYPE_DEFINITIONS: readonly TelegramPushTypeDefinition[] =
+  PUSH_TYPE_DEFINITIONS.filter((type): type is TelegramPushTypeDefinition => type.channel === 'all');
+export type TelegramPushField = TelegramPushTypeDefinition['telegramKey'];
 
 const PUSH_TYPE_MAP = new Map<string, PushTypeDefinition>(
   PUSH_TYPE_DEFINITIONS.map((type) => [type.key, type])
@@ -103,6 +126,7 @@ export const PUSH_TYPES = {
   INSIGHTS: 'insights',
   PDF_SUMMARY: 'pdf_summary',
   HEALTH_ALERT: 'health_alert',
+  DAILY_AUDIO: 'daily_audio',
 } as const;
 
 export function getPushType(key: PushType): PushTypeDefinition {

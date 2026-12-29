@@ -12,9 +12,10 @@ webhooks:
       insights: true
       pdf_summary: true
       health_alert: false
+      daily_audio: true
     id: webhook-1773061649022-aqmqb0j19
     created_at: '2026-03-09T13:07:29.022Z'
-    updated_at: '2026-10-19T13:48:45.338Z'
+    updated_at: '2026-12-29T11:57:38.832Z'
   - name: 对外
     url: >-
       https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=d0a5ddb7-8aa8-4472-ba1f-ef89b444f6db
@@ -27,10 +28,11 @@ webhooks:
       insights: true
       pdf_summary: true
       health_alert: false
+      daily_audio: true
     id: webhook-1774948985038-xyli3rc39
     created_at: '2026-03-31T09:23:05.038Z'
-    updated_at: '2026-10-19T13:48:48.835Z'
+    updated_at: '2026-12-29T11:57:42.138Z'
 metadata:
   created_at: '2026-03-09T00:00:00Z'
-  updated_at: '2026-10-19T13:48:48.835Z'
+  updated_at: '2026-12-29T11:57:42.138Z'
   schema_version: '1.0'

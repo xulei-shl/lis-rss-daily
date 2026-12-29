@@ -7,7 +7,7 @@
 import { getDb, type TelegramChatsSelection } from '../db.js';
 import { logger } from '../logger.js';
 import {
-  PUSH_TYPE_DEFINITIONS,
+  TELEGRAM_PUSH_TYPE_DEFINITIONS,
   getPushType,
   type PushType,
   type TelegramPushField,
@@ -50,7 +50,7 @@ function rowToConfig(row: TelegramChatsSelection): TelegramChatConfig {
   const raw = row as unknown as Record<string, unknown>;
   const pushFlags = {} as TelegramPushFlags;
 
-  for (const type of PUSH_TYPE_DEFINITIONS) {
+  for (const type of TELEGRAM_PUSH_TYPE_DEFINITIONS) {
     pushFlags[type.telegramKey] = raw[type.column] === 1;
   }
 
@@ -148,7 +148,7 @@ export async function addTelegramChat(userId: number, input: CreateTelegramChatI
     updated_at: now,
   };
 
-  for (const type of PUSH_TYPE_DEFINITIONS) {
+  for (const type of TELEGRAM_PUSH_TYPE_DEFINITIONS) {
     const provided = input[type.telegramKey];
     values[type.column] = provided !== undefined
       ? (provided ? 1 : 0)
@@ -190,7 +190,7 @@ export async function updateTelegramChat(
     updates.is_active = input.isActive ? 1 : 0;
   }
 
-  for (const type of PUSH_TYPE_DEFINITIONS) {
+  for (const type of TELEGRAM_PUSH_TYPE_DEFINITIONS) {
     const value = input[type.telegramKey];
     if (value !== undefined) {
       updates[type.column] = value ? 1 : 0;

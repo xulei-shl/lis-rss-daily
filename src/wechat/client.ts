@@ -180,6 +180,62 @@ export class WeChatClient {
   }
 
   /**
+   * 上传文件或语音素材，返回 media_id（3 天内有效，仅当前 webhook 可用）
+   * @param type - 'file' 普通文件（≤20MB）或 'voice' 语音（≤2MB、≤60s、AMR）
+   * @param buffer - 文件内容
+   * @param filename - 展示的文件名
+   */
+  async uploadMedia(
+    type: 'file' | 'voice',
+    buffer: Buffer,
+    filename: string
+  ): Promise<string> {
+    const url = new URL(this.webhookUrl);
+    const key = url.searchParams.get('key');
+    if (!key) {
+      throw new Error('Webhook URL 缺少 key 参数');
+    }
+    const uploadUrl = `https://qyapi.weixin.qq.com/cgi-bin/webhook/upload_media?key=${encodeURIComponent(key)}&type=${type}`;
+
+    const form = new FormData();
+    form.append('media', new Blob([new Uint8Array(buffer)]), filename);
+
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), DEFAULT_TIMEOUT);
+    try {
+      const response = await fetch(uploadUrl, {
+        method: 'POST',
+        body: form,
+        signal: abortController.signal,
+      });
+      const data = await response.json() as WeChatApiResponse & { media_id?: string };
+      if (data.errcode !== 0 || !data.media_id) {
+        throw new Error(`WeChat media upload error: ${data.errmsg} (errcode: ${data.errcode})`);
+      }
+      log.debug({ type, filename, size: buffer.length }, 'WeChat media uploaded');
+      return data.media_id;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * 发送文件消息（作为群文件附件，需先上传获取 media_id）
+   */
+  async sendFile(mediaId: string): Promise<boolean> {
+    try {
+      await this.apiRequest({
+        msgtype: 'file',
+        file: { media_id: mediaId },
+      });
+      return true;
+    } catch (error) {
+      log.error({ error }, 'Failed to send file message');
+      return false;
+    }
+  }
+
+  /**
    * 发送文本消息
    * @param content - 文本内容，最长不超过 2048 个字节
    */

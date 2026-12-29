@@ -16,6 +16,7 @@ import { saveDailySummary } from './api/daily-summary-repository.js';
 import type { DailySummaryResult } from './api/daily-summary-repository.js';
 import { getTelegramNotifier } from './telegram/index.js';
 import { getWeChatNotifier } from './wechat/index.js';
+import { generateSummaryAudio } from './tts/service.js';
 import { intEnv } from './utils/env.js';
 
 const log = logger.child({ module: 'daily-summary-scheduler' });
@@ -48,6 +49,13 @@ export interface DailySummarySchedulerStatus {
 // Push helpers — explicit notification dispatch
 // ============================================================================
 
+// 每日推送各条消息之间的间隔，避免触发企业微信 20 条/分钟的限制
+const PUSH_INTERVAL_MS = 3000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function pushDailySummaryToAll(result: DailySummaryResult, userId: number): Promise<void> {
   const { date, type, totalArticles, summary, articlesByType } = result;
   const counts = {
@@ -58,37 +66,98 @@ async function pushDailySummaryToAll(result: DailySummaryResult, userId: number)
   };
 
   if (type === 'journal' || type === 'blog_news' || type === 'all') {
-    getTelegramNotifier().sendDailySummary(userId, { date, type, totalArticles, summary, articlesByType: counts })
-      .catch(err => log.warn({ error: err }, 'Failed to send daily summary to Telegram'));
+    try {
+      await getTelegramNotifier().sendDailySummary(userId, { date, type, totalArticles, summary, articlesByType: counts });
+    } catch (err) {
+      log.warn({ error: err }, 'Failed to send daily summary to Telegram');
+    }
   }
 
-  getWeChatNotifier().sendDailySummary(userId, { date, type, totalArticles, summary, articlesByType: counts })
-    .catch(err => log.warn({ error: err }, 'Failed to send daily summary to WeChat'));
+  try {
+    await getWeChatNotifier().sendDailySummary(userId, { date, type, totalArticles, summary, articlesByType: counts });
+  } catch (err) {
+    log.warn({ error: err }, 'Failed to send daily summary to WeChat');
+  }
 }
 
 async function pushJournalAllToAll(result: DailySummaryResult, userId: number): Promise<void> {
   const { date, totalArticles, summary, articlesByType } = result;
 
-  getTelegramNotifier().sendJournalAllSummary(userId, {
-    date,
-    type: 'journal_all',
-    totalArticles,
-    summary,
-    articlesByType: {
-      journal: articlesByType.journal.length,
-      blog: 0,
-      news: 0,
-      email: 0,
-    },
-  }).catch(err => log.warn({ error: err }, 'Failed to send journal all summary to Telegram'));
+  try {
+    await getTelegramNotifier().sendJournalAllSummary(userId, {
+      date,
+      type: 'journal_all',
+      totalArticles,
+      summary,
+      articlesByType: {
+        journal: articlesByType.journal.length,
+        blog: 0,
+        news: 0,
+        email: 0,
+      },
+    });
+  } catch (err) {
+    log.warn({ error: err }, 'Failed to send journal all summary to Telegram');
+  }
 
   const allArticles = [...articlesByType.journal, ...articlesByType.blog, ...articlesByType.news, ...articlesByType.email];
-  getWeChatNotifier().sendJournalAllSummary(userId, {
-    date,
-    totalArticles,
-    summary,
-    articles: allArticles,
-  }).catch(err => log.warn({ error: err }, 'Failed to send journal all summary to WeChat'));
+  try {
+    await getWeChatNotifier().sendJournalAllSummary(userId, {
+      date,
+      totalArticles,
+      summary,
+      articles: allArticles,
+    });
+  } catch (err) {
+    log.warn({ error: err }, 'Failed to send journal all summary to WeChat');
+  }
+}
+
+/**
+ * 依次推送：先推音频附件（独立于文本），再逐个推送各类型总结。
+ * 每一步独立捕获错误并等待间隔，失败或无内容都不影响下一步。
+ */
+async function pushGeneratedResults(
+  generated: Array<{ type: string; result: DailySummaryResult }>,
+  userId: number,
+  logCtx: { warn: (obj: any, msg: string) => void; info: (obj: any, msg: string) => void }
+): Promise<void> {
+  // 1. 音频附件优先推送
+  for (const { result } of generated) {
+    if (result.totalArticles <= 0) continue;
+    try {
+      const audio = await generateSummaryAudio({ userId, date: result.date, type: result.type });
+      if (!audio) {
+        logCtx.info({ type: result.type, date: result.date }, 'No daily audio to push, skipping');
+        continue;
+      }
+      const sent = await getWeChatNotifier().sendDailyAudio(userId, result.date, result.type, audio.path);
+      if (!sent) {
+        logCtx.warn({ type: result.type, date: result.date }, 'Daily audio was not sent to any WeChat webhook');
+      }
+    } catch (error) {
+      logCtx.warn({ type: result.type, error: error instanceof Error ? error.message : String(error) }, 'Failed to push daily audio');
+    }
+    await sleep(PUSH_INTERVAL_MS);
+  }
+
+  // 2. 逐个类型推送总结文本
+  for (const { type, result } of generated) {
+    if (result.totalArticles <= 0) {
+      logCtx.info({ type }, 'No content to push, skipping');
+      continue;
+    }
+    try {
+      if (type === 'journal_all') {
+        await pushJournalAllToAll(result, userId);
+      } else {
+        await pushDailySummaryToAll(result, userId);
+      }
+    } catch (error) {
+      logCtx.warn({ type, error: error instanceof Error ? error.message : String(error) }, 'Failed to push daily summary');
+    }
+    await sleep(PUSH_INTERVAL_MS);
+  }
 }
 
 // ============================================================================
@@ -181,6 +250,7 @@ export class DailySummaryScheduler extends BaseScheduler {
 
     try {
       const results: Array<{ type: string; success: boolean; articleCount?: number; error?: string }> = [];
+      const generated: Array<{ type: string; result: DailySummaryResult }> = [];
 
       // 生成各类总结
       for (const type of this.config.types) {
@@ -203,7 +273,7 @@ export class DailySummaryScheduler extends BaseScheduler {
                 articlesData: result.articlesByType,
               });
             }
-            await pushJournalAllToAll(result, this.config.userId);
+            generated.push({ type, result });
           } else {
             result = await generateDailySummary({
               userId: this.config.userId,
@@ -221,8 +291,7 @@ export class DailySummaryScheduler extends BaseScheduler {
                 articlesData: result.articlesByType,
               });
             }
-            // Push notifications (pure generate doesn't push)
-            await pushDailySummaryToAll(result, this.config.userId);
+            generated.push({ type, result });
           }
 
           results.push({
@@ -249,6 +318,9 @@ export class DailySummaryScheduler extends BaseScheduler {
           );
         }
       }
+
+      // 先音频、后各类型总结，顺序推送且互不影响
+      await pushGeneratedResults(generated, this.config.userId, runLog);
 
       const allSuccess = results.every(r => r.success);
       this.stats.lastRunResult = {
@@ -300,6 +372,7 @@ export class DailySummaryScheduler extends BaseScheduler {
     log.info({ types: types || this.config.types }, 'Manual daily summary push triggered');
 
     const typesToRun = types || this.config.types;
+    const generated: Array<{ type: string; result: DailySummaryResult }> = [];
 
     for (const type of typesToRun) {
       try {
@@ -320,7 +393,7 @@ export class DailySummaryScheduler extends BaseScheduler {
               articlesData: result.articlesByType,
             });
           }
-          await pushJournalAllToAll(result, this.config.userId);
+          generated.push({ type, result });
         } else {
           result = await generateDailySummary({
             userId: this.config.userId,
@@ -337,12 +410,12 @@ export class DailySummaryScheduler extends BaseScheduler {
               articlesData: result.articlesByType,
             });
           }
-          await pushDailySummaryToAll(result, this.config.userId);
+          generated.push({ type, result });
         }
 
         log.info(
           { type, articleCount: result.totalArticles },
-          'Daily summary generated and pushed successfully (manual)'
+          'Daily summary generated, pending push (manual)'
         );
       } catch (error) {
         log.error(
@@ -351,6 +424,8 @@ export class DailySummaryScheduler extends BaseScheduler {
         );
       }
     }
+
+    await pushGeneratedResults(generated, this.config.userId, log);
   }
 }
 

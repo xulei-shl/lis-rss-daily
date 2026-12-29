@@ -12,7 +12,7 @@ import {
   type TelegramChatRole,
   type TelegramPushFlags,
 } from '../telegram-chats.js';
-import { PUSH_TYPE_DEFINITIONS } from '../../constants/push-types.js';
+import { TELEGRAM_PUSH_TYPE_DEFINITIONS } from '../../constants/push-types.js';
 import { getBotManager } from '../../telegram/bot-manager.js';
 import { logger } from '../../logger.js';
 
@@ -22,7 +22,7 @@ const router = express.Router();
 
 function readPushFlags(body: Record<string, any>): Partial<TelegramPushFlags> {
   const flags: Partial<TelegramPushFlags> = {};
-  for (const type of PUSH_TYPE_DEFINITIONS) {
+  for (const type of TELEGRAM_PUSH_TYPE_DEFINITIONS) {
     if (body[type.telegramKey] !== undefined) {
       flags[type.telegramKey] = body[type.telegramKey] !== false;
     }
