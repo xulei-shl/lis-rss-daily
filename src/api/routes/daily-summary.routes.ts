@@ -3,10 +3,7 @@
  */
 
 import express from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { cacheFileName, sourceHash, ttsCacheDir } from '../../tts/cache.js';
-import { generateSummaryAudio } from '../../tts/service.js';
+import { generateSummaryAudio, resolveSummaryAudioFile } from '../../tts/service.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { requireAuth, requireCliAuth, requireWriteAccess } from '../../middleware/auth.js';
 import { logger } from '../../logger.js';
@@ -133,43 +130,24 @@ router.get('/daily-summary/:date/audio', requireAuth, async (req: AuthRequest, r
     }
     const type = parsedType ?? 'journal';
     const summary = await dailySummaryService.getDailySummaryByDate(req.effectiveUserId!, dateParam, type);
-
-    if (
-      !summary?.audio_path
-      || !summary.broadcast_text
-      || summary.source_hash !== sourceHash(summary.summary_content)
-      || !fs.existsSync(summary.audio_path)
-    ) {
-      res.status(404).json({ error: '语音版尚未生成' });
-      return;
-    }
-    const expectedFile = cacheFileName({
-      engine: config.ttsProvider,
-      model: config.ttsModel,
-      voice: config.ttsVoice,
-      language: config.ttsLanguage,
-      seed: config.ttsSeed,
-      temperature: config.ttsTemperature,
-    }, summary.broadcast_text);
-    if (path.basename(summary.audio_path) !== expectedFile) {
-      res.status(404).json({ error: '语音版已过期，请重新生成' });
-      return;
-    }
-    const file = path.resolve(summary.audio_path);
-    const cacheDir = path.resolve(ttsCacheDir());
-    if (!file.startsWith(cacheDir + path.sep)) {
-      res.status(403).json({ error: '音频路径无效' });
+    const audio = resolveSummaryAudioFile(summary);
+    if (!audio.ok) {
+      if (audio.reason === 'invalid_path') {
+        res.status(403).json({ error: '音频路径无效' });
+        return;
+      }
+      res.status(404).json({ error: audio.reason === 'stale' ? '语音版已过期，请重新生成' : '语音版尚未生成' });
       return;
     }
     const safeDate = String(dateParam).replace(/[^0-9A-Za-z_.~-]/g, '_');
     res.setHeader('Content-Type', 'audio/wav');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', `inline; filename="daily-summary-${safeDate}.wav"`);
-    res.sendFile(file, err => {
+    res.sendFile(audio.file, err => {
       if (err && !res.headersSent) {
         res.status(404).json({ error: '语音版不可用' });
       } else if (err) {
-        log.warn({ err, file }, 'Failed to stream daily summary audio');
+        log.warn({ err, file: audio.file }, 'Failed to stream daily summary audio');
       }
     });
   } catch (error) {

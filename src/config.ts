@@ -4,6 +4,7 @@
  * Centralized configuration with environment variable support.
  */
 
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { floatEnv, intEnv } from './utils/env.js';
@@ -17,6 +18,8 @@ export interface Config {
   host: string;
   port: number;
   baseUrl: string;
+  /** 公开分享链接使用的外部可访问地址（PUBLIC_BASE_URL > 非回环 BASE_URL > 局域网 IPv4） */
+  publicBaseUrl: string;
 
   // Database
   databasePath: string;
@@ -51,6 +54,7 @@ export interface Config {
   dailySummaryEnabled: boolean;
   dailySummarySchedule: string;
   dailySummaryTypes: string[];
+  dailySummaryUserId: number;
 
   // Local TTS (daily summary audio)
   ttsEnabled: boolean;
@@ -192,6 +196,45 @@ export interface Config {
   clusterWikiStaleDays: number;
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.');
+}
+
+function detectLanIPv4(): string | null {
+  const candidates: string[] = [];
+  for (const addresses of Object.values(os.networkInterfaces())) {
+    for (const addr of addresses ?? []) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (addr.address.startsWith('169.254.')) continue;
+      candidates.push(addr.address);
+    }
+  }
+  const privateIp = candidates.find((ip) =>
+    /^10\./.test(ip) || /^192\.168\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
+  return privateIp || candidates[0] || null;
+}
+
+function resolvePublicBaseUrl(port: number): string {
+  const explicit = (process.env.PUBLIC_BASE_URL || process.env.SHARE_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+
+  const configured = (process.env.BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (!isLoopbackHost(parsed.hostname)) return configured;
+    } catch {
+      return configured;
+    }
+  }
+
+  const lanIp = detectLanIPv4();
+  if (lanIp) return `http://${lanIp}:${port}`;
+  return configured || `http://localhost:${port}`;
+}
+
 function getConfig(): Config {
   // LLM Encryption Key with security warning
   const llmEncryptionKey = process.env.LLM_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000';
@@ -212,6 +255,7 @@ function getConfig(): Config {
     host: process.env.HOST || '0.0.0.0',
     port: intEnv(process.env.PORT, 3000, 1),
     baseUrl: process.env.BASE_URL || 'http://localhost:3000',
+    publicBaseUrl: resolvePublicBaseUrl(intEnv(process.env.PORT, 3000, 1)),
 
     // Database
     databasePath: process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'rss-tracker.db'),
@@ -281,6 +325,7 @@ function getConfig(): Config {
     dailySummaryEnabled: process.env.DAILY_SUMMARY_ENABLED !== 'false',
     dailySummarySchedule: process.env.DAILY_SUMMARY_SCHEDULE || '0 7 * * *',
     dailySummaryTypes: (process.env.DAILY_SUMMARY_TYPES || 'journal,blog_news,journal_all').split(','),
+    dailySummaryUserId: intEnv(process.env.DAILY_SUMMARY_USER_ID, 1, 1),
 
     // Local TTS (每日总结语音版，默认关闭，显式开启后才生成)
     ttsEnabled: process.env.DAILY_SUMMARY_TTS_ENABLED === 'true',

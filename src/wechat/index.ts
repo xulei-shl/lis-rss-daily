@@ -16,6 +16,7 @@ import {
   formatNewArticle,
   formatPdfSummary,
   formatHealthAlert,
+  formatDailyAudioShareMessage,
   formatTestMessage,
   type WeChatDailySummaryData,
   type JournalAllSummaryData,
@@ -121,13 +122,15 @@ class WeChatNotifier {
 
   /**
    * 发送每日总结音频附件到所有配置了 daily_audio 的 webhook。
-   * 独立于文本推送；上传失败或文件过大时不抛错，仅返回 false。
+   * 传入 share 时在同一次推送中附带公开分享链接消息（企业微信文件消息无法带文案）。
+   * 独立于文本推送；上传失败或文件过大时不抛错，仅返回是否至少成功送达一项。
    */
   async sendDailyAudio(
     userId: number,
     date: string,
     type: string,
-    filePath: string
+    filePath: string,
+    share?: { url: string; seconds?: number }
   ): Promise<boolean> {
     const cacheKey = this.getCacheKey(userId, `daily_audio:${type}`, date);
     if (this.checkAndSetCache(cacheKey)) {
@@ -137,23 +140,40 @@ class WeChatNotifier {
     const webhooks = getWebhooksForPushType('daily_audio');
     if (webhooks.length === 0) return false;
 
+    let buffer: Buffer | null = null;
+    const filename = `daily-summary-${date}-${type}${path.extname(filePath) || '.wav'}`;
     try {
       const stat = await fs.promises.stat(filePath);
       if (stat.size > MAX_FILE_BYTES) {
         log.error({ filePath, size: stat.size }, 'Daily audio file exceeds WeChat 20MB limit');
-        return false;
+      } else {
+        buffer = await fs.promises.readFile(filePath);
       }
-      const buffer = await fs.promises.readFile(filePath);
-      const filename = `daily-summary-${date}-${type}${path.extname(filePath) || '.wav'}`;
-      let successCount = 0;
+    } catch (error) {
+      log.error(
+        { userId, date, type, filePath, error: error instanceof Error ? error.message : String(error) },
+        'Failed to read daily audio file'
+      );
+    }
 
-      for (const webhook of webhooks) {
+    const shareMessage = share?.url
+      ? formatDailyAudioShareMessage({ date, type, shareUrl: share.url, seconds: share.seconds })
+      : null;
+
+    if (!buffer && !shareMessage) return false;
+
+    let fileSuccessCount = 0;
+    let linkSuccessCount = 0;
+
+    for (const webhook of webhooks) {
+      const client = new WeChatClient(webhook.url);
+
+      if (buffer) {
         try {
-          const client = new WeChatClient(webhook.url);
           const mediaId = await client.uploadMedia('file', buffer, filename);
           const success = await client.sendFile(mediaId);
           if (success) {
-            successCount++;
+            fileSuccessCount++;
             log.info({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Daily audio sent to WeChat');
           } else {
             log.warn({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Failed to send daily audio to WeChat');
@@ -166,14 +186,26 @@ class WeChatNotifier {
         }
       }
 
-      return successCount > 0;
-    } catch (error) {
-      log.error(
-        { userId, date, type, filePath, error: error instanceof Error ? error.message : String(error) },
-        'Failed to read daily audio file'
-      );
-      return false;
+      if (shareMessage) {
+        try {
+          const success = await client.sendMarkdown(shareMessage);
+          if (success) {
+            linkSuccessCount++;
+            log.info({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Daily audio share link sent to WeChat');
+          } else {
+            log.warn({ webhookId: webhook.id, webhookName: webhook.name, userId, date, type }, 'Failed to send daily audio share link to WeChat');
+          }
+        } catch (error) {
+          log.error(
+            { webhookId: webhook.id, webhookName: webhook.name, userId, date, type, error: error instanceof Error ? error.message : String(error) },
+            'Failed to send daily audio share link to WeChat'
+          );
+        }
+      }
     }
+
+    if (buffer) return fileSuccessCount > 0 || linkSuccessCount > 0;
+    return linkSuccessCount > 0;
   }
 
   /**

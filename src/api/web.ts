@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { optionalAuth } from '../middleware/auth.js';
 import apiRoutes from './routes.js';
+import shareRoutes from './routes/share.routes.js';
 import { EXTERNAL_API_CODES, externalApiFailure } from './external-api-response.js';
 import { PUSH_TYPE_DEFINITIONS } from '../constants/push-types.js';
 
@@ -57,6 +58,9 @@ export function createApp(): express.Express {
   app.use(express.static(path.join(__dirname, '../public')));
   // Static files (templates, etc. from root public)
   app.use('/templates', express.static(path.join(__dirname, '../../public/templates')));
+
+  // 公开分享页与音频流（无需登录，独立页面模块）
+  app.use('/share', shareRoutes);
 
   // API routes
   app.use('/api', apiRoutes);

@@ -224,6 +224,46 @@ export function formatPdfSummary(data: PdfSummaryData): string {
 }
 
 /**
+ * 每日音频分享消息数据接口
+ */
+export interface DailyAudioShareData {
+  date: string;
+  type: string;
+  shareUrl: string;
+  seconds?: number;
+}
+
+/**
+ * 格式化每日音频分享链接消息（与音频附件一起推送）
+ */
+export function formatDailyAudioShareMessage(data: DailyAudioShareData): string {
+  const typeLabels: Record<string, string> = {
+    journal: '期刊精选',
+    blog_news: '博客资讯',
+    all: '综合总结',
+    journal_all: '全部期刊',
+    search: '搜索总结',
+    insights: '洞察报告',
+  };
+
+  let message = '# 🎧 每日总结语音已生成\n\n';
+  message += `**日期：** ${data.date}\n`;
+  message += `**类型：** ${typeLabels[data.type] || data.type}\n`;
+
+  const seconds = data.seconds;
+  if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) {
+    const total = Math.round(seconds);
+    const minutes = Math.floor(total / 60);
+    const remainder = total % 60;
+    message += `**时长：** ${minutes}:${String(remainder).padStart(2, '0')}\n`;
+  }
+
+  message += `\n▶ [点击在线收听](${data.shareUrl})\n\n`;
+  message += '打开链接即可直接播放，无需登录。';
+  return message;
+}
+
+/**
  * 格式化服务器健康告警
  */
 export function formatHealthAlert(data: HealthAlertNotificationData): string {

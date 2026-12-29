@@ -9,11 +9,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { getDb } from '../db.js';
+import { getDb, type DailySummariesSelection } from '../db.js';
 import { logger } from '../logger.js';
 import { getUserLLMProvider } from '../llm.js';
 import { readDefaultPromptTemplate, resolveSystemPrompt } from '../api/system-prompts.js';
-import { cacheFileName, sourceHash } from './cache.js';
+import { cacheFileName, sourceHash, ttsCacheDir } from './cache.js';
 import { synthesize } from './synthesize.js';
 import { cleanSpeechText } from './text.js';
 import type { SummaryType } from '../api/daily-summary-repository.js';
@@ -131,6 +131,48 @@ async function generateSummaryAudioImpl(options: SummaryAudioOptions): Promise<T
 
   log.info({ userId, date, type, seconds: result.seconds, provider: config.ttsProvider }, 'Daily summary audio generated');
   return result;
+}
+
+/**
+ * 校验总结记录对应的音频是否仍然有效，返回可安全流式发送的文件路径。
+ * 登录态音频接口与公开分享页共用同一套校验，避免过期音频被播放。
+ */
+export type SummaryAudioResolution =
+  | { ok: true; file: string; seconds: number }
+  | { ok: false; reason: 'not_generated' | 'stale' | 'invalid_path' };
+
+export function resolveSummaryAudioFile(
+  summary: DailySummariesSelection | undefined
+): SummaryAudioResolution {
+  if (
+    !summary?.audio_path
+    || !summary.broadcast_text
+    || summary.source_hash !== sourceHash(summary.summary_content)
+    || !fs.existsSync(summary.audio_path)
+  ) {
+    return { ok: false, reason: 'not_generated' };
+  }
+
+  const expectedFile = cacheFileName({
+    engine: config.ttsProvider,
+    model: config.ttsModel,
+    voice: config.ttsVoice,
+    language: config.ttsLanguage,
+    seed: config.ttsSeed,
+    temperature: config.ttsTemperature,
+  }, summary.broadcast_text);
+
+  if (path.basename(summary.audio_path) !== expectedFile) {
+    return { ok: false, reason: 'stale' };
+  }
+
+  const file = path.resolve(summary.audio_path);
+  const cacheDir = path.resolve(ttsCacheDir());
+  if (!file.startsWith(cacheDir + path.sep)) {
+    return { ok: false, reason: 'invalid_path' };
+  }
+
+  return { ok: true, file, seconds: summary.audio_seconds ?? 0 };
 }
 
 /**

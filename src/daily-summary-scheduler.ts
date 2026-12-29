@@ -17,7 +17,7 @@ import type { DailySummaryResult } from './api/daily-summary-repository.js';
 import { getTelegramNotifier } from './telegram/index.js';
 import { getWeChatNotifier } from './wechat/index.js';
 import { generateSummaryAudio } from './tts/service.js';
-import { intEnv } from './utils/env.js';
+import { buildDailySummaryShareUrl } from './share/daily-summary-share.js';
 
 const log = logger.child({ module: 'daily-summary-scheduler' });
 
@@ -131,7 +131,11 @@ async function pushGeneratedResults(
         logCtx.info({ type: result.type, date: result.date }, 'No daily audio to push, skipping');
         continue;
       }
-      const sent = await getWeChatNotifier().sendDailyAudio(userId, result.date, result.type, audio.path);
+      const shareUrl = buildDailySummaryShareUrl(result.date, result.type);
+      const sent = await getWeChatNotifier().sendDailyAudio(userId, result.date, result.type, audio.path, {
+        url: shareUrl,
+        seconds: audio.seconds,
+      });
       if (!sent) {
         logCtx.warn({ type: result.type, date: result.date }, 'Daily audio was not sent to any WeChat webhook');
       }
@@ -433,12 +437,12 @@ export class DailySummaryScheduler extends BaseScheduler {
  * Initialize and get scheduler instance
  */
 export function initDailySummaryScheduler(): DailySummaryScheduler {
-  const config: DailySummarySchedulerConfig = {
+  const schedulerConfig: DailySummarySchedulerConfig = {
     enabled: process.env.DAILY_SUMMARY_ENABLED !== 'false',
     schedule: process.env.DAILY_SUMMARY_SCHEDULE || '0 7 * * *',
     types: (process.env.DAILY_SUMMARY_TYPES || 'journal,blog_news,journal_all').split(','),
-    userId: intEnv(process.env.DAILY_SUMMARY_USER_ID, 1, 1),
+    userId: config.dailySummaryUserId,
   };
 
-  return DailySummaryScheduler.getInstance(config);
+  return DailySummaryScheduler.getInstance(schedulerConfig);
 }

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title><%= pageTitle %></title>
+  <meta name="description" content="<%= metaDescription %>">
+  <meta name="robots" content="noindex, nofollow">
+  <meta property="og:title" content="<%= pageTitle %>">
+  <meta property="og:description" content="<%= metaDescription %>">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="<%= canonicalUrl %>">
+  <meta name="theme-color" content="#1a4d7a">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <% if (process.env.NODE_ENV === 'production') { %>
+    <link rel="stylesheet" href="/css/main.bundle.min.css">
+  <% } else { %>
+    <link rel="stylesheet" href="/css/main.css">
+  <% } %>
+  <link rel="stylesheet" href="/css/pages/share-daily-summary.css">
+</head>
+<body class="share-page">
+  <a class="skip-link" href="#share-main">跳转到内容</a>
+
+  <header class="share-topbar">
+    <a class="share-brand" href="<%= lisRssUrl %>" aria-label="返回 LIS-RSS 首页">
+      <span class="share-brand-mark" aria-hidden="true">R</span>
+      <span class="share-brand-text">
+        <strong>LIS-RSS</strong>
+        <span>Literature Tracker</span>
+      </span>
+    </a>
+    <a class="share-topbar-link" href="<%= lisRssUrl %>">
+      <span>打开 LIS-RSS</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 12h14"></path>
+        <path d="m13 6 6 6-6 6"></path>
+      </svg>
+    </a>
+  </header>
+
+  <% if (state !== 'ready') { %>
+    <main id="share-main" class="share-main share-main-center">
+      <section class="share-empty" role="alert">
+        <p class="share-eyebrow">LIS-RSS 每日总结</p>
+        <h1 class="share-empty-title"><%= state === 'error' ? '分享页暂时无法打开' : '没有找到这份每日总结' %></h1>
+        <p class="share-empty-desc"><%= state === 'error' ? '服务暂时出现问题，请稍后重试。' : '链接可能已经失效，或者该日期的总结尚未生成。' %></p>
+        <a class="share-button share-button-primary" href="<%= lisRssUrl %>">打开 LIS-RSS</a>
+      </section>
+    </main>
+  <% } else { %>
+    <main id="share-main" class="share-main">
+      <article class="share-article">
+        <header class="share-hero">
+          <div class="share-hero-top">
+            <p class="share-eyebrow">LIS-RSS 每日总结 · 语音版</p>
+            <span class="share-type-pill"><%= typeLabel %></span>
+          </div>
+          <h1 class="share-title"><%= dateLabel %></h1>
+          <p class="share-lead"><%= description %></p>
+          <dl class="share-meta">
+            <div class="share-meta-item">
+              <dt>内容类型</dt>
+              <dd><%= typeLabel %></dd>
+            </div>
+            <div class="share-meta-item">
+              <dt>文章数量</dt>
+              <dd><%= articleCount %> 篇</dd>
+            </div>
+            <div class="share-meta-item">
+              <dt>语音时长</dt>
+              <dd id="shareMetaDuration"><%= durationLabel %></dd>
+            </div>
+            <% if (generatedAtLabel) { %>
+              <div class="share-meta-item">
+                <dt>生成时间</dt>
+                <dd><%= generatedAtLabel %></dd>
+              </div>
+            <% } %>
+          </dl>
+        </header>
+
+        <section class="share-player-card" aria-labelledby="sharePlayerTitle">
+          <div class="share-player-head">
+            <div>
+              <h2 class="share-section-title" id="sharePlayerTitle">在线收听</h2>
+              <p class="share-player-desc">点击播放即可收听本期每日总结，无需登录，也无需安装任何应用。</p>
+            </div>
+            <% if (audioAvailable) { %>
+              <span class="share-status-pill">
+                <span class="share-status-dot" aria-hidden="true"></span>
+                可播放
+              </span>
+            <% } %>
+          </div>
+
+          <% if (audioAvailable) { %>
+            <div class="share-audio" id="shareAudio" data-src="<%= audioUrl %>" data-duration="<%= summary.audioSeconds %>">
+              <audio class="share-native-audio" controls preload="metadata" src="<%= audioUrl %>"></audio>
+            </div>
+            <noscript>
+              <p class="share-noscript-note">浏览器未启用脚本，可直接使用上方原生播放器收听。</p>
+            </noscript>
+          <% } else { %>
+            <div class="share-player-unavailable" role="status">
+              <p>这份总结的语音版暂不可用，可能尚未生成或已更新。</p>
+              <a class="share-inline-link" href="<%= lisRssUrl %>">前往 LIS-RSS 查看文字总结</a>
+            </div>
+          <% } %>
+
+          <div class="share-player-actions">
+            <button type="button" class="share-ghost-button" id="shareCopyLink" data-copy-url="<%= canonicalUrl %>">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="12" height="12" rx="2"></rect>
+                <path d="M5 15V5a2 2 0 0 1 2-2h10"></path>
+              </svg>
+              <span>复制分享链接</span>
+            </button>
+            <button type="button" class="share-ghost-button" id="shareNativeButton" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <path d="m8.59 13.51 6.83 3.98"></path>
+                <path d="m15.41 6.51-6.82 3.98"></path>
+              </svg>
+              <span>分享</span>
+            </button>
+            <span class="share-action-status" id="shareActionStatus" role="status" aria-live="polite"></span>
+          </div>
+        </section>
+
+        <section class="share-summary" aria-labelledby="shareSummaryTitle">
+          <div class="share-section-head">
+            <h2 class="share-section-title" id="shareSummaryTitle">内容摘要</h2>
+            <span class="share-section-note">由 LIS-RSS 自动生成</span>
+          </div>
+          <div class="share-markdown">
+            <%- summaryHtml %>
+          </div>
+        </section>
+
+        <section class="share-cta" aria-label="继续访问 LIS-RSS">
+          <div class="share-cta-text">
+            <h2>继续浏览 LIS-RSS</h2>
+            <p>查看每日文献总结、主题洞察与语义检索，获取更多研究线索。</p>
+          </div>
+          <a class="share-button share-button-primary" href="<%= lisRssUrl %>">
+            <span>打开 LIS-RSS</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="m13 6 6 6-6 6"></path>
+            </svg>
+          </a>
+        </section>
+      </article>
+    </main>
+  <% } %>
+
+  <footer class="share-footer">
+    <span>LIS-RSS Literature Tracker</span>
+    <span class="share-footer-sep" aria-hidden="true">·</span>
+    <a href="<%= lisRssUrl %>">访问网站</a>
+  </footer>
+
+  <% if (state === 'ready') { %>
+    <script src="/js/share-daily-summary.js" defer></script>
+  <% } %>
+</body>
+</html>

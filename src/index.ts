@@ -56,6 +56,7 @@ async function main() {
   // Log configuration
   log.info({
     port: config.port,
+    publicBaseUrl: config.publicBaseUrl,
     database: config.databasePath,
     llmProvider: config.llmProvider,
     rssFetchEnabled: config.rssFetchEnabled,
