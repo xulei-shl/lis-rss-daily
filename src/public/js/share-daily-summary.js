@@ -36,21 +36,25 @@
       '<div class="share-player">',
       '  <audio preload="metadata"></audio>',
       '  <div class="share-player-main">',
-      '    <button type="button" class="share-play-button" aria-label="播放语音" title="播放">' + ICONS.play + '</button>',
+      '    <button type="button" class="share-play-button" data-state="paused" aria-label="播放语音" title="播放">',
+      '      <span class="share-swap-icon" data-icon="play">' + ICONS.play + '</span>',
+      '      <span class="share-swap-icon" data-icon="pause">' + ICONS.pause + '</span>',
+      '    </button>',
+      '    <div class="share-transport">',
+      '      <button type="button" class="share-icon-button" data-skip="-15" aria-label="后退 15 秒" title="后退 15 秒">' + ICONS.back15 + '</button>',
+      '      <button type="button" class="share-icon-button" data-skip="15" aria-label="前进 15 秒" title="前进 15 秒">' + ICONS.forward15 + '</button>',
+      '    </div>',
       '    <div class="share-progress-block">',
       '      <span class="share-time" data-current>0:00</span>',
       '      <input type="range" class="share-progress" min="0" max="100" step="0.1" value="0" aria-label="播放进度">',
       '      <span class="share-time" data-duration>' + formatTime(initialDuration) + '</span>',
       '    </div>',
-      '  </div>',
-      '  <div class="share-player-secondary">',
-      '    <div class="share-transport">',
-      '      <button type="button" class="share-icon-button" data-skip="-15" aria-label="后退 15 秒" title="后退 15 秒">' + ICONS.back15 + '</button>',
-      '      <button type="button" class="share-icon-button" data-skip="15" aria-label="前进 15 秒" title="前进 15 秒">' + ICONS.forward15 + '</button>',
-      '    </div>',
       '    <div class="share-toolbelt">',
       '      <button type="button" class="share-pill-button share-speed" aria-label="播放速度：1 倍" title="切换播放速度">1×</button>',
-      '      <button type="button" class="share-icon-button share-mute" aria-label="静音" title="静音">' + ICONS.sound + '</button>',
+      '      <button type="button" class="share-icon-button share-mute" data-state="sound" aria-label="静音" title="静音">',
+      '        <span class="share-swap-icon" data-icon="sound">' + ICONS.sound + '</span>',
+      '        <span class="share-swap-icon" data-icon="mute">' + ICONS.mute + '</span>',
+      '      </button>',
       '    </div>',
       '  </div>',
       '  <p class="share-audio-message" role="alert" hidden></p>',
@@ -100,14 +104,14 @@
 
     function updatePlayState() {
       var paused = audio.paused || audio.ended;
-      playBtn.innerHTML = paused ? ICONS.play : ICONS.pause;
+      playBtn.setAttribute('data-state', paused ? 'paused' : 'playing');
       playBtn.setAttribute('aria-label', paused ? '播放语音' : '暂停语音');
       playBtn.setAttribute('title', paused ? '播放' : '暂停');
     }
 
     function updateMuteState() {
       var muted = audio.muted || audio.volume === 0;
-      muteBtn.innerHTML = muted ? ICONS.mute : ICONS.sound;
+      muteBtn.setAttribute('data-state', muted ? 'muted' : 'sound');
       muteBtn.setAttribute('aria-label', muted ? '取消静音' : '静音');
       muteBtn.setAttribute('title', muted ? '取消静音' : '静音');
     }
