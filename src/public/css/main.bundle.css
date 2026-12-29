@@ -1,6 +1,6 @@
 /* ============================================ */
 /* CSS BUNDLE - Development Mode               */
-/* Generated: 2026-12-29T05:44:59.006Z  */
+/* Generated: 2026-12-29T05:48:39.682Z  */
 /* ============================================ */
 
 /* ============================================ */
@@ -162,6 +162,8 @@ input, button, select, textarea {
   --blue: #1d4ed8;
   --blue-subtle: rgba(29, 78, 216, 0.1);
   --blue-border: rgba(29, 78, 216, 0.2);
+  --badge-green: #047857;
+  --badge-amber: #92400e;
 
   /* Structure */
   --border: #e2e8f0;
@@ -212,6 +214,8 @@ input, button, select, textarea {
     --blue: #38bdf8;
     --blue-subtle: rgba(56, 189, 248, 0.12);
     --blue-border: rgba(56, 189, 248, 0.25);
+    --badge-green: #34d399;
+    --badge-amber: #fbbf24;
 
     --border: #2e333d;
     --border-strong: #454b59;

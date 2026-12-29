@@ -337,7 +337,7 @@
 
 .badge-blog_news {
     background: rgba(5, 150, 105, 0.1);
-    color: var(--green);
+    color: var(--badge-green);
     border: 1px solid rgba(5, 150, 105, 0.2);
 }
 
@@ -349,7 +349,7 @@
 
 .badge-journal_all {
     background: rgba(217, 119, 6, 0.1);
-    color: var(--amber);
+    color: var(--badge-amber);
     border: 1px solid rgba(217, 119, 6, 0.2);
 }
 
