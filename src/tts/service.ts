@@ -152,6 +152,7 @@ export function generateSummaryAudio(options: SummaryAudioOptions): Promise<TtsR
 /** 自动链路火后即忘：语音失败不影响总结保存与文本推送。 */
 export function triggerSummaryAudio(options: SummaryAudioOptions): void {
   if (!config.ttsEnabled) return;
+  if (!config.ttsTypes.includes(options.type)) return;
   void generateSummaryAudio(options).catch(err => {
     log.warn({ err, userId: options.userId, date: options.date, type: options.type }, 'Failed to generate daily summary audio');
   });

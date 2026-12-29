@@ -54,6 +54,7 @@ export interface Config {
 
   // Local TTS (daily summary audio)
   ttsEnabled: boolean;
+  ttsTypes: string[];
   ttsProvider: 'neutts' | 'pokka';
   ttsModel: string;
   ttsVoice: string;
@@ -283,6 +284,13 @@ function getConfig(): Config {
 
     // Local TTS (每日总结语音版，默认关闭，显式开启后才生成)
     ttsEnabled: process.env.DAILY_SUMMARY_TTS_ENABLED === 'true',
+    ttsTypes: (() => {
+      const types = (process.env.DAILY_SUMMARY_TTS_TYPES ?? '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      return types.length > 0 ? types : ['journal', 'blog_news', 'journal_all', 'insights'];
+    })(),
     ttsProvider: (process.env.TTS_PROVIDER || 'neutts').trim().toLowerCase() === 'pokka' ? 'pokka' : 'neutts',
     ttsModel: process.env.TTS_MODEL || '',
     ttsVoice: process.env.TTS_VOICE || '',
