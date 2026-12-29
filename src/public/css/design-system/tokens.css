@@ -80,6 +80,12 @@
   --red: #dc2626;
   --amber: #d97706;
   --orange: #ea580c;
+  --purple: #7c3aed;
+  --purple-subtle: rgba(124, 58, 237, 0.1);
+  --purple-border: rgba(124, 58, 237, 0.2);
+  --blue: #1d4ed8;
+  --blue-subtle: rgba(29, 78, 216, 0.1);
+  --blue-border: rgba(29, 78, 216, 0.2);
 
   /* Structure */
   --border: #e2e8f0;
@@ -124,6 +130,12 @@
     --red: #f87171;
     --amber: #fbbf24;
     --orange: #fb923c;
+    --purple: #a78bfa;
+    --purple-subtle: rgba(167, 139, 250, 0.12);
+    --purple-border: rgba(167, 139, 250, 0.25);
+    --blue: #38bdf8;
+    --blue-subtle: rgba(56, 189, 248, 0.12);
+    --blue-border: rgba(56, 189, 248, 0.25);
 
     --border: #2e333d;
     --border-strong: #454b59;

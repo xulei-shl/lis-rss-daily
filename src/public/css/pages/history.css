@@ -354,15 +354,15 @@
 }
 
 .badge-search {
-    background: rgba(37, 99, 235, 0.1);
-    color: #2563eb;
-    border: 1px solid rgba(37, 99, 235, 0.2);
+    background: var(--blue-subtle);
+    color: var(--blue);
+    border: 1px solid var(--blue-border);
 }
 
 .badge-insights {
-    background: rgba(124, 58, 237, 0.1);
-    color: #7c3aed;
-    border: 1px solid rgba(124, 58, 237, 0.2);
+    background: var(--purple-subtle);
+    color: var(--purple);
+    border: 1px solid var(--purple-border);
 }
 
 .history-item-meta {
