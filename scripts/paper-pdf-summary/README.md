@@ -206,21 +206,22 @@ pdf_download:
 ```yaml
 pdf_summary:
   script: "pdf-summary/hiagent_upload.py"
-  # 必须为 false：每日 cron 的 PDF 需要暂存后同步到 LIS-WIKI。
-  # 手动/API 路径仍会在摘要成功后立即删除 PDF。
+  # 必须为 false：每日 cron 与手动/API 的 PDF 需要暂存后同步到 LIS-WIKI。
   delete_pdf: false
 ```
 
 #### PDF 暂存配置
 ```yaml
 storage:
-  archive_enabled: true       # 是否启用每日 PDF 暂存
-  archive_root: "pdf_staging" # 暂存根目录，daily/<YYYY-MM-DD>/<article_id>.pdf
+  archive_enabled: true       # 是否启用 PDF 暂存/收件箱
+  archive_root: "pdf_staging" # 暂存根目录，daily/ 与 api/ 均按 <YYYY-MM-DD>/<article_id>.pdf 存放
 ```
 
-> 每日 cron 仅在 LIS-RSS 数据库提交成功后，把 PDF 移入 `pdf_staging/daily/<YYYY-MM-DD>/`；
-> 随后由 `scripts/lis-wiki/sync_to_wiki.py` 复制到 LIS-WIKI 并在数据库提交成功后删除暂存文件。
-> 手动/API 总结不会进入该暂存区。
+> 每日 cron 与手动/API 路径都在 LIS-RSS 数据库提交成功后才归档 PDF：
+> 每日 cron 移入 `pdf_staging/daily/<YYYY-MM-DD>/`；
+> 手动 `--title --id` 与 API `/process`（有效 `id`）移入 `pdf_staging/api/<YYYY-MM-DD>/` 收件箱。
+> 随后由 `scripts/lis-wiki/sync_to_wiki.py` 按白名单策略复制到 LIS-WIKI 并删除暂存文件，
+> 收件箱中被策略拒绝的 PDF 会自动清理；未写库的手动/API PDF 仍立即删除。
 
 #### 上传配置
 ```yaml

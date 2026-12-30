@@ -44,6 +44,9 @@
 ### 2.1 数据流
 
 ```text
+[手动/API 总结] ──▶ LIS-RSS 写库成功后归档 PDF → pdf_staging/api/<YYYY-MM-DD>/<id>.pdf
+                ──▶ 同一定时同步脚本按同一同步集合消费；策略拒绝的收件箱文件自动清理
+
 [LIS-RSS 每日下载任务] ──▶ ① 复制 PDF → WIKI_PDF_ROOT/<5天周期>/<article_id>.pdf
                        ──▶ ② 算 source_sha256 + ai_summary_sha256
                        ──▶ ③ UPSERT (status='pending') → article_tasks
@@ -76,6 +79,7 @@
 ### 2.3 调度与时序依赖
 
 - **每日增量**：推荐由下载任务成功后直接调用（传入当日 `article_id` 列表），或作为独立定时任务晚于下载任务 +30 分钟启动。
+- **手动/API 总结**：手动 `--title --id` 与 API `/process` 在 LIS-RSS 写库成功后把 PDF 移入 `pdf_staging/api/<YYYY-MM-DD>/<id>.pdf`；定时任务（不带 `--date`）默认补扫 `daily/` 与 `api/` 所有历史未清空日期目录，保证任意时刻产生的 PDF 在后续运行中流转、不遗漏。
 - **历史全量补录**：支持手动执行一次（或按需重跑幂等补差），分批提交事务（建议每批 200~500 篇），避免长事务阻塞并发读。
 
 ---
@@ -86,6 +90,7 @@
 
 - `WIKI_PDF_ROOT`：指向 LIS-WIKI 的 PDF 存放根目录（与 wiki `.env` 中 `SOURCE_PDF_DIR` 一致）。
 - `WIKI_DB_PATH`：指向 `lis_wiki.db` 绝对路径。
+- `SYNC_STAGING_ROOT`：paper-pdf-summary 暂存区，包含 `daily/`（每日 cron）、`api/`（手动/API 收件箱）、`history/`（历史补录）；遗留 `manual/` 忽略。
 
 ### 3.2 5 天周期文件夹规则
 
@@ -121,6 +126,7 @@ target_dir   = Path(WIKI_PDF_ROOT) / folder_name
 - **历史全量补录模式**：`python sync_to_wiki.py --backfill-history [--batch-size 200]`。
   - 扫描同步集合：白名单期刊文章（不论 `ai_summary`）∪ 非白名单但有 `ai_summary` 的文章（不限制时间、不要求 PDF 存在）。
   - 若上游本地恰好已有 PDF 文件则顺便复制并按 `'pending'` 入库；若无 PDF 则仅同步元数据并以 `'awaiting_pdf'` 入库。
+  - 暂存索引同时扫描 `daily/`、`api/`、`history/`；补录后自动清理 `api/` 收件箱中被黑名单或同步集合拒绝的 PDF。
 
 ### FR-2 待同步集合的确定
 
@@ -132,7 +138,7 @@ OR
 B：命中 journals_summary_list.yaml（摘要白名单）且 ai_summary 非空
 ```
 
-1. **每日模式**：默认先补扫 `pdf_staging/daily/` 下所有仍有 PDF 的历史日期目录，再扫描当日目录；每个目录按文件名顺序最多处理 `SYNC_BATCH_SIZE` 个需要写入的 PDF（已同步无变化的文件不占配额）。`--date` 指定日期时只处理该目录。无条件白名单文章有 PDF 时即使 `ai_summary` 为空也同步；不满足 A/B 的 PDF 跳过并保留源文件。
+1. **每日模式**：默认先补扫 `pdf_staging/daily/` 与 `pdf_staging/api/` 下所有仍有 PDF 的历史日期目录，再扫描当日目录；每个目录按文件名顺序最多处理 `SYNC_BATCH_SIZE` 个需要写入的 PDF（已同步无变化的文件不占配额）。`--date` 指定日期时只处理该日期目录（`--ids` 同时支持从 `daily/` 或 `api/` 读取）。无条件白名单文章有 PDF 时即使 `ai_summary` 为空也同步；不满足 A/B 的 PDF 在 `daily/` 跳过并保留源文件，在 `api/` 收件箱自动清理并计入 `cleaned`。
 2. **历史全量补录模式**：按 `id ASC` 分页游标扫描同步集合（与每日模式共用同一个 UPSERT 与去重逻辑）。
 
 ### FR-3 PDF 复制与哈希计算

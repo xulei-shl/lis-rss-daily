@@ -3,10 +3,13 @@
 LIS-RSS -> LIS-WIKI 文献增量同步脚本
 
 职责：
-1. 每日增量：读取 paper-pdf-summary 的 pdf_staging/daily/<YYYY-MM-DD>/<article_id>.pdf，
+1. 每日增量：读取 paper-pdf-summary 的 pdf_staging/daily/<YYYY-MM-DD>/<article_id>.pdf
+   与 pdf_staging/api/<YYYY-MM-DD>/<article_id>.pdf（API 手动总结收件箱），
    复制到 LIS-WIKI 的 5 天周期目录，写入 article_tasks，成功后删除暂存文件。
 2. 历史补录：扫描同步集合，有 PDF 的按 pending 入库，没有 PDF 的按
    awaiting_pdf 入库。不会覆盖 wiki 流水线状态或缓存列。
+3. api/ 收件箱中被策略确定性拒绝（黑名单 / 不在同步集合 / 上游无此文章）的 PDF
+   自动清理，避免无人值守时堆积；daily/ 维持原有“跳过并保留源文件”语义。
 
 同步集合（两集合取并集，按 article_id 天然去重）：
 - A：命中 scripts/lis-wiki/journals_list.yaml（无条件白名单）的文章，
@@ -44,6 +47,14 @@ DEFAULT_SUMMARY_JOURNALS_LIST = (
     Path(__file__).resolve().parent / "journals_summary_list.yaml"
 )
 DEFAULT_EXCLUDE_IDS = Path(__file__).resolve().parent / "exclude_ids.txt"
+
+# 暂存区子目录：daily 为每日 cron 产物，api 为手动/API 总结收件箱，history 为历史补录
+STAGING_DAILY_KIND = "daily"
+STAGING_API_KIND = "api"
+STAGING_HISTORY_KIND = "history"
+STAGING_DATE_KINDS = (STAGING_DAILY_KIND, STAGING_API_KIND)
+# 允许自动清理策略拒绝文件的收件箱（daily/ 保留源文件语义不变）
+INBOX_STAGING_KINDS = (STAGING_API_KIND,)
 
 # 与 paper-pdf-summary 共用 safe_article_id，保证暂存文件名与同步脚本一致
 _PAPER_SUMMARY_DIR = PROJECT_ROOT / "scripts" / "paper-pdf-summary"
@@ -622,30 +633,45 @@ def build_staging_index(staging_root: Path) -> Dict[str, Tuple[Optional[date], P
     """
     建立 safe_article_id -> (日期, PDF 路径) 索引。
 
-    只扫描 daily/ 与 history/，明确排除 manual/（手动/API 的 PDF 不进入 wiki）。
-    同一文章出现在多个 daily 日期时取最新日期；daily 优先于 history。
+    扫描 daily/、api/（手动/API 收件箱）与 history/，明确排除 manual/。
+    同一文章出现在多个日期目录时取最新日期；日期相同取修改时间更新的文件；
+    daily/api 优先于 history。
     """
     index: Dict[str, Tuple[Optional[date], Path]] = {}
 
-    daily_root = staging_root / "daily"
-    if daily_root.is_dir():
-        for date_dir in sorted(daily_root.iterdir()):
+    def _consider(pdf: Path, folder_date: date) -> None:
+        if not pdf.is_file():
+            return
+        previous = index.get(pdf.stem)
+        if previous is None or previous[0] is None:
+            index[pdf.stem] = (folder_date, pdf)
+            return
+        prev_date, prev_path = previous
+        if folder_date > prev_date:
+            index[pdf.stem] = (folder_date, pdf)
+            return
+        if folder_date == prev_date:
+            try:
+                if pdf.stat().st_mtime > prev_path.stat().st_mtime:
+                    index[pdf.stem] = (folder_date, pdf)
+            except OSError:
+                pass
+
+    for kind in STAGING_DATE_KINDS:
+        base = staging_root / kind
+        if not base.is_dir():
+            continue
+        for date_dir in sorted(base.iterdir()):
             if not date_dir.is_dir():
                 continue
             try:
                 folder_date = date.fromisoformat(date_dir.name)
             except ValueError:
                 continue
-            for pdf in date_dir.glob("*.pdf"):
-                if not pdf.is_file():
-                    continue
-                previous = index.get(pdf.stem)
-                if previous is None or (
-                    previous[0] is not None and folder_date > previous[0]
-                ):
-                    index[pdf.stem] = (folder_date, pdf)
+            for pdf in sorted(date_dir.glob("*.pdf")):
+                _consider(pdf, folder_date)
 
-    history_root = staging_root / "history"
+    history_root = staging_root / STAGING_HISTORY_KIND
     if history_root.is_dir():
         for pdf in sorted(history_root.glob("*.pdf")):
             if pdf.is_file():
@@ -662,6 +688,7 @@ def _new_stats() -> Dict[str, int]:
         "out_of_scope": 0,
         "skipped": 0,
         "failed": 0,
+        "cleaned": 0,
     }
 
 
@@ -670,7 +697,7 @@ def _log_stats(mode: str, stats: Dict[str, int], elapsed: float, **extra: object
     prefix = f"mode={mode} {fields}".rstrip()
     log.info(
         "%s scanned=%d pending=%d awaiting_pdf=%d out_of_scope=%d "
-        "skipped=%d failed=%d elapsed=%.2fs",
+        "skipped=%d failed=%d cleaned=%d elapsed=%.2fs",
         prefix,
         stats["scanned"],
         stats["pending"],
@@ -678,41 +705,69 @@ def _log_stats(mode: str, stats: Dict[str, int], elapsed: float, **extra: object
         stats["out_of_scope"],
         stats["skipped"],
         stats["failed"],
+        stats["cleaned"],
         elapsed,
     )
 
 
-def _daily_staging_dirs(
+def _staging_dirs(
     cfg: SyncConfig, sync_date: date, *, catch_up: bool
-) -> List[Tuple[date, Path]]:
-    """Return (staging date, directory) pairs to scan for this run.
+) -> List[Tuple[str, date, Path]]:
+    """Return (kind, staging date, directory) pairs to scan for this run.
 
-    Without catch-up only `daily/<sync_date>/` is scanned. With catch-up every
-    date directory up to `sync_date` that still contains PDFs is scanned, so a
-    day that produced more than the per-run limit (or whose last PDF arrived
-    after the final cron run) is drained on later runs instead of being lost.
+    Scans both `daily/` (cron) and `api/` (manual/API inbox). Without catch-up
+    only `<kind>/<sync_date>/` is scanned. With catch-up every date directory up
+    to `sync_date` that still contains PDFs is scanned, so a backlog (or a
+    manual API summary produced after the final cron run) is drained on later
+    runs instead of being lost.
     """
-    base = cfg.staging_root / "daily"
-    today = base / sync_date.isoformat()
-    if not catch_up:
-        return [(sync_date, today)]
+    found: List[Tuple[str, date, Path]] = []
+    kind_order = {STAGING_DAILY_KIND: 0, STAGING_API_KIND: 1}
+    for kind in STAGING_DATE_KINDS:
+        base = cfg.staging_root / kind
+        today = base / sync_date.isoformat()
+        if not catch_up:
+            found.append((kind, sync_date, today))
+            continue
 
-    found: List[Tuple[date, Path]] = []
-    if base.is_dir():
-        for path in sorted(base.iterdir(), key=lambda item: item.name):
-            if not path.is_dir():
-                continue
-            try:
-                day = date.fromisoformat(path.name)
-            except ValueError:
-                continue
-            if day > sync_date:
-                continue
-            if day == sync_date or any(path.glob("*.pdf")):
-                found.append((day, path))
-    if not any(day == sync_date for day, _ in found):
-        found.append((sync_date, today))
+        seen_today = False
+        if base.is_dir():
+            for path in sorted(base.iterdir(), key=lambda item: item.name):
+                if not path.is_dir():
+                    continue
+                try:
+                    day = date.fromisoformat(path.name)
+                except ValueError:
+                    continue
+                if day > sync_date:
+                    continue
+                if day == sync_date or any(path.glob("*.pdf")):
+                    found.append((kind, day, path))
+                    if day == sync_date:
+                        seen_today = True
+        if not seen_today:
+            found.append((kind, sync_date, today))
+    found.sort(key=lambda item: (item[1], kind_order[item[0]]))
     return found
+
+
+def _cleanup_inbox_reject(
+    pdf_path: Path,
+    kind: str,
+    stats: Dict[str, int],
+    *,
+    dry_run: bool,
+    keep_source: bool,
+) -> None:
+    """仅对收件箱（api/）删除策略确定性拒绝的 PDF；daily/ 保持保留源文件。"""
+    if kind not in INBOX_STAGING_KINDS or dry_run or keep_source:
+        return
+    try:
+        pdf_path.unlink(missing_ok=True)
+        stats["cleaned"] += 1
+        log.info("已清理收件箱拒绝 PDF kind=%s file=%s", kind, pdf_path)
+    except OSError as exc:
+        log.warning("清理收件箱 PDF 失败 file=%s: %s", pdf_path, exc)
 
 
 def sync_daily(
@@ -724,19 +779,38 @@ def sync_daily(
     keep_source: bool = False,
     catch_up: bool = False,
 ) -> Dict[str, int]:
-    """每日增量：处理 daily/ 暂存 PDF；catch_up 时补扫历史未清空目录。"""
+    """每日增量：处理 daily/ 与 api/ 暂存 PDF；catch_up 时补扫历史未清空目录。"""
     stats = _new_stats()
     started = time.monotonic()
+    runs: List[Tuple[str, date, List[Path]]] = []
     if ids:
-        staging_dirs = [(sync_date, cfg.staging_root / "daily" / sync_date.isoformat())]
+        for article_id in ids:
+            key = safe_article_id(str(article_id).strip())
+            if not key:
+                continue
+            chosen: Optional[Tuple[str, Path]] = None
+            for kind in STAGING_DATE_KINDS:
+                candidate = cfg.staging_root / kind / sync_date.isoformat() / f"{key}.pdf"
+                if candidate.is_file():
+                    chosen = (kind, candidate)
+                    break
+            if chosen is None:
+                # 保持原有语义：显式指定但文件不存在时按 daily 路径报失败
+                chosen = (
+                    STAGING_DAILY_KIND,
+                    cfg.staging_root / STAGING_DAILY_KIND / sync_date.isoformat() / f"{key}.pdf",
+                )
+            runs.append((chosen[0], sync_date, [chosen[1]]))
     else:
-        staging_dirs = [
-            (day, path)
-            for day, path in _daily_staging_dirs(cfg, sync_date, catch_up=catch_up)
-            if path.is_dir() and any(path.glob("*.pdf"))
-        ]
-    if not staging_dirs:
-        log.info("daily 暂存目录为空或不存在: %s", cfg.staging_root / "daily")
+        for kind, day, path in _staging_dirs(cfg, sync_date, catch_up=catch_up):
+            if not path.is_dir():
+                continue
+            candidates = sorted(path.glob("*.pdf"), key=lambda item: item.name)
+            if candidates:
+                runs.append((kind, day, candidates))
+
+    if not runs:
+        log.info("daily/api 暂存目录为空或不存在: %s", cfg.staging_root)
         _log_stats("daily", stats, time.monotonic() - started, date=sync_date.isoformat())
         return stats
 
@@ -757,22 +831,7 @@ def sync_daily(
             len(scopes.summary_gated.journal_ids),
         )
 
-        for staging_date, staging_dir in staging_dirs:
-            if ids:
-                candidates = [
-                    staging_dir / f"{safe_article_id(str(article_id).strip())}.pdf"
-                    for article_id in ids
-                    if str(article_id).strip()
-                ]
-            elif staging_dir.is_dir():
-                candidates = sorted(staging_dir.glob("*.pdf"), key=lambda path: path.name)
-            else:
-                candidates = []
-
-            if not candidates:
-                log.info("daily 暂存目录为空或不存在: %s", staging_dir)
-                continue
-
+        for kind, staging_date, candidates in runs:
             synced_here = 0
             for pdf_path in candidates:
                 # --ids 是显式指定，不受每日上限限制；自动发现时只对真正
@@ -787,12 +846,22 @@ def sync_daily(
 
                     row = fetch_article(rss, pdf_path.stem)
                     if row is None:
+                        if kind in INBOX_STAGING_KINDS:
+                            stats["failed"] += 1
+                            log.error("收件箱文章在上游不存在，清理 file=%s", pdf_path)
+                            _cleanup_inbox_reject(
+                                pdf_path, kind, stats, dry_run=dry_run, keep_source=keep_source
+                            )
+                            continue
                         raise ValueError(f"上游 articles 中不存在 ID={pdf_path.stem}")
 
                     article_id = str(row["id"]).strip()
                     if article_id in cfg.exclude_ids:
                         stats["skipped"] += 1
                         log.info("跳过黑名单文章 article_id=%s", article_id)
+                        _cleanup_inbox_reject(
+                            pdf_path, kind, stats, dry_run=dry_run, keep_source=keep_source
+                        )
                         continue
                     if safe_article_id(article_id) != pdf_path.stem:
                         raise ValueError(
@@ -806,6 +875,9 @@ def sync_daily(
                             "跳过同步集合外文章 article_id=%s"
                             "（既不在无条件白名单，也不满足摘要白名单+ai_summary）",
                             article_id,
+                        )
+                        _cleanup_inbox_reject(
+                            pdf_path, kind, stats, dry_run=dry_run, keep_source=keep_source
                         )
                         continue
 
@@ -854,6 +926,65 @@ def sync_daily(
 
     _log_stats("daily", stats, time.monotonic() - started, date=sync_date.isoformat())
     return stats
+
+
+def _cleanup_inbox_rejects(
+    cfg: SyncConfig,
+    rss: sqlite3.Connection,
+    scopes: SyncScopes,
+    stats: Dict[str, int],
+    *,
+    dry_run: bool,
+    keep_source: bool,
+) -> None:
+    """
+    清理收件箱（api/）中被策略确定性拒绝的 PDF（补录模式兜底）。
+
+    仅在确定性拒绝（黑名单 / 不在同步集合 / 上游明确不存在该文章）时删除；
+    上游读取失败等瞬时异常保留文件，交由后续同步重试，避免误删尚未流转的数据。
+    """
+    for kind in INBOX_STAGING_KINDS:
+        base = cfg.staging_root / kind
+        if not base.is_dir():
+            continue
+        for date_dir in sorted(base.iterdir()):
+            if not date_dir.is_dir():
+                continue
+            try:
+                date.fromisoformat(date_dir.name)
+            except ValueError:
+                continue
+            for pdf_path in sorted(date_dir.glob("*.pdf")):
+                if not pdf_path.is_file():
+                    continue
+                try:
+                    row = fetch_article(rss, pdf_path.stem)
+                except sqlite3.Error as exc:
+                    log.warning("清理收件箱读取上游失败 file=%s: %s", pdf_path, exc)
+                    continue
+                if row is None:
+                    stats["failed"] += 1
+                    log.error("收件箱文章在上游不存在，清理 file=%s", pdf_path)
+                    _cleanup_inbox_reject(
+                        pdf_path, kind, stats, dry_run=dry_run, keep_source=keep_source
+                    )
+                    continue
+                article_id = str(row["id"]).strip()
+                if article_id in cfg.exclude_ids:
+                    # 黑名单文章在补录主循环中已计入 skipped，这里只做清理
+                    log.info(
+                        "清理收件箱黑名单文章 article_id=%s file=%s", article_id, pdf_path
+                    )
+                    _cleanup_inbox_reject(
+                        pdf_path, kind, stats, dry_run=dry_run, keep_source=keep_source
+                    )
+                    continue
+                if not is_sync_candidate(row, scopes):
+                    stats["out_of_scope"] += 1
+                    log.info("清理收件箱越界文章 article_id=%s file=%s", article_id, pdf_path)
+                    _cleanup_inbox_reject(
+                        pdf_path, kind, stats, dry_run=dry_run, keep_source=keep_source
+                    )
 
 
 def sync_backfill(
@@ -988,14 +1119,20 @@ def sync_backfill(
 
             log.info(
                 "历史补录进度 cursor=%s scanned=%d pending=%d awaiting_pdf=%d "
-                "skipped=%d failed=%d",
+                "skipped=%d failed=%d cleaned=%d",
                 cursor,
                 stats["scanned"],
                 stats["pending"],
                 stats["awaiting_pdf"],
                 stats["skipped"],
                 stats["failed"],
+                stats["cleaned"],
             )
+
+        # 兜底清理收件箱中被策略拒绝、但不在同步集合查询范围内的 PDF
+        _cleanup_inbox_rejects(
+            cfg, rss, scopes, stats, dry_run=dry_run, keep_source=keep_source
+        )
     finally:
         rss.close()
         wiki.close()

@@ -658,6 +658,29 @@ class StagingIndexTests(SyncTestBase):
         index = sync.build_staging_index(self.staging_root)
         self.assertEqual(index, {})
 
+    def test_index_includes_api_inbox_and_excludes_manual(self):
+        daily = self.write_pdf("daily/2026-11-20/1.pdf")
+        api = self.write_pdf("api/2026-11-26/1.pdf")
+        history = self.write_pdf("history/2.pdf")
+        self.write_pdf("manual/3.pdf")
+        index = sync.build_staging_index(self.staging_root)
+        self.assertEqual(set(index), {"1", "2"})
+        self.assertEqual(index["1"], (date(2026, 11, 26), api))
+        self.assertEqual(index["2"], (None, history))
+        self.assertNotEqual(index["1"][1], daily)
+
+    def test_index_same_date_prefers_newer_mtime(self):
+        daily = self.write_pdf("daily/2026-11-26/5.pdf")
+        api = self.write_pdf("api/2026-11-26/5.pdf")
+        os.utime(api, (1000, 1000))
+        os.utime(daily, (2000, 2000))
+        index = sync.build_staging_index(self.staging_root)
+        self.assertEqual(index["5"][1], daily)
+        os.utime(daily, (1000, 1000))
+        os.utime(api, (3000, 3000))
+        index = sync.build_staging_index(self.staging_root)
+        self.assertEqual(index["5"][1], api)
+
 
 class DailySyncTests(SyncTestBase):
     def setUp(self):
@@ -882,6 +905,103 @@ class DailySyncTests(SyncTestBase):
         self.assertEqual(stats["skipped"], 3)
         self.assertEqual(stats["pending"], 1)
         self.assertIsNotNone(self.wiki_row("4"))
+
+    def test_daily_sync_consumes_api_inbox(self):
+        self.add_article(101, title="API文章", summary="API摘要")
+        source = self.write_pdf("api/2026-11-26/101.pdf", b"%PDF-1.4 api")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26))
+        self.assertEqual(stats["pending"], 1)
+        self.assertEqual(stats["failed"], 0)
+        self.assertEqual(stats["cleaned"], 0)
+        self.assertFalse(source.exists())
+        row = self.wiki_row("101")
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(row["pdf_filename"], "2026-11-23/101.pdf")
+        self.assertEqual(row["ai_summary"], "API摘要")
+        self.assertEqual(
+            (self.pdf_root / "2026-11-23" / "101.pdf").read_bytes(), b"%PDF-1.4 api"
+        )
+
+    def test_daily_sync_api_inbox_non_whitelist_cleans_source(self):
+        self.add_source(2, "其他期刊")
+        self.add_article(101, summary="外部摘要", rss_source_id=2)
+        source = self.write_pdf("api/2026-11-26/101.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26))
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["cleaned"], 1)
+        self.assertEqual(stats["pending"], 0)
+        self.assertIsNone(self.wiki_row("101"))
+        self.assertFalse(source.exists())
+
+    def test_daily_sync_api_inbox_summary_whitelist_without_summary_cleans(self):
+        self.add_source(2, "摘要期刊")
+        self.add_article(101, summary="   ", rss_source_id=2)
+        source = self.write_pdf("api/2026-11-26/101.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26))
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["cleaned"], 1)
+        self.assertIsNone(self.wiki_row("101"))
+        self.assertFalse(source.exists())
+
+    def test_daily_sync_api_inbox_excluded_id_cleans(self):
+        self.add_article(101)
+        source = self.write_pdf("api/2026-11-26/101.pdf")
+        stats = sync.sync_daily(self.config(exclude_ids=("101",)), date(2026, 11, 26))
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(stats["cleaned"], 1)
+        self.assertIsNone(self.wiki_row("101"))
+        self.assertFalse(source.exists())
+
+    def test_daily_sync_api_inbox_missing_article_cleans(self):
+        source = self.write_pdf("api/2026-11-26/999.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26))
+        self.assertEqual(stats["failed"], 1)
+        self.assertEqual(stats["cleaned"], 1)
+        self.assertFalse(source.exists())
+        self.assertIsNone(self.wiki_row("999"))
+
+    def test_daily_sync_api_inbox_reject_dry_run_keeps_source(self):
+        self.add_source(2, "其他期刊")
+        self.add_article(101, summary="外部摘要", rss_source_id=2)
+        source = self.write_pdf("api/2026-11-26/101.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26), dry_run=True)
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["cleaned"], 0)
+        self.assertTrue(source.exists())
+
+    def test_daily_sync_api_inbox_reject_keep_source(self):
+        self.add_source(2, "其他期刊")
+        self.add_article(101, summary="外部摘要", rss_source_id=2)
+        source = self.write_pdf("api/2026-11-26/101.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26), keep_source=True)
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["cleaned"], 0)
+        self.assertTrue(source.exists())
+
+    def test_daily_sync_api_inbox_ids_mode(self):
+        self.add_article(1)
+        source = self.write_pdf("api/2026-11-26/1.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26), ids=["1"])
+        self.assertEqual(stats["pending"], 1)
+        self.assertFalse(source.exists())
+        self.assertEqual(self.wiki_row("1")["status"], "pending")
+
+    def test_catch_up_drains_previous_day_api_inbox(self):
+        self.add_article(1)
+        source = self.write_pdf("api/2026-11-20/1.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26), catch_up=True)
+        self.assertEqual(stats["pending"], 1)
+        self.assertFalse(source.exists())
+        self.assertEqual(self.wiki_row("1")["pdf_filename"], "2026-11-18/1.pdf")
+
+    def test_daily_sync_api_inbox_respects_limit(self):
+        for article_id in (1, 2, 3, 4):
+            self.add_article(article_id)
+            self.write_pdf(f"api/2026-11-26/{article_id}.pdf")
+        stats = sync.sync_daily(self.cfg, date(2026, 11, 26))
+        self.assertEqual(stats["pending"], 3)
+        self.assertEqual(len(self.wiki_rows()), 3)
+        self.assertTrue((self.staging_root / "api" / "2026-11-26" / "4.pdf").exists())
 
 
 class BackfillTests(SyncTestBase):
@@ -1134,6 +1254,64 @@ class BackfillTests(SyncTestBase):
         self.assertEqual(stats["scanned"], 3)
         self.assertEqual(stats["awaiting_pdf"], 3)
         self.assertEqual(len(self.wiki_rows()), 3)
+
+    def test_backfill_consumes_api_inbox_with_period_folder(self):
+        self.add_article(1)
+        source = self.write_pdf("api/2026-11-26/1.pdf", b"%PDF-1.4 api")
+        stats = sync.sync_backfill(self.cfg)
+        self.assertEqual(stats["pending"], 1)
+        self.assertEqual(stats["cleaned"], 0)
+        self.assertFalse(source.exists())
+        row = self.wiki_row("1")
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(row["pdf_filename"], "2026-11-23/1.pdf")
+        self.assertTrue((self.pdf_root / "2026-11-23" / "1.pdf").is_file())
+
+    def test_backfill_cleans_rejected_api_inbox(self):
+        self.add_source(2, "其他期刊")
+        self.add_article(1, title="白名单文章")
+        self.add_article(2, title="越界文章", summary="外部摘要", rss_source_id=2)
+        self.add_article(3, title="黑名单文章")
+        accepted = self.write_pdf("api/2026-11-26/1.pdf")
+        rejected = self.write_pdf("api/2026-11-26/2.pdf")
+        excluded = self.write_pdf("api/2026-11-26/3.pdf")
+        stats = sync.sync_backfill(self.config(exclude_ids=("3",)))
+        self.assertEqual(stats["pending"], 1)
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(stats["cleaned"], 2)
+        self.assertFalse(accepted.exists())
+        self.assertFalse(rejected.exists())
+        self.assertFalse(excluded.exists())
+        self.assertIsNotNone(self.wiki_row("1"))
+        self.assertIsNone(self.wiki_row("2"))
+        self.assertIsNone(self.wiki_row("3"))
+
+    def test_backfill_cleans_api_inbox_missing_article(self):
+        source = self.write_pdf("api/2026-11-26/999.pdf")
+        stats = sync.sync_backfill(self.cfg)
+        self.assertEqual(stats["failed"], 1)
+        self.assertEqual(stats["cleaned"], 1)
+        self.assertFalse(source.exists())
+        self.assertIsNone(self.wiki_row("999"))
+
+    def test_backfill_api_inbox_reject_dry_run_keeps_source(self):
+        self.add_source(2, "其他期刊")
+        self.add_article(2, title="越界文章", summary="外部摘要", rss_source_id=2)
+        source = self.write_pdf("api/2026-11-26/2.pdf")
+        stats = sync.sync_backfill(self.cfg, dry_run=True)
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["cleaned"], 0)
+        self.assertTrue(source.exists())
+
+    def test_backfill_api_inbox_reject_keep_source(self):
+        self.add_source(2, "其他期刊")
+        self.add_article(2, title="越界文章", summary="外部摘要", rss_source_id=2)
+        source = self.write_pdf("api/2026-11-26/2.pdf")
+        stats = sync.sync_backfill(self.cfg, keep_source=True)
+        self.assertEqual(stats["out_of_scope"], 1)
+        self.assertEqual(stats["cleaned"], 0)
+        self.assertTrue(source.exists())
 
 
 if __name__ == "__main__":

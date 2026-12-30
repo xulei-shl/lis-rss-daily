@@ -47,6 +47,7 @@ class ProcessArticleArchiveTests(unittest.TestCase):
                 "memos": True,
                 "blinko": False,
                 "wechat": False,
+                "_skipped": [],
             }
 
         real_finalize = main.finalize_pdf
@@ -97,12 +98,38 @@ class ProcessArticleArchiveTests(unittest.TestCase):
         self.assertFalse(self.pdf_path.exists())
         self.assertFalse((self.staging / "daily" / "2026-11-26" / "101.pdf").exists())
 
-    def test_manual_deletes_before_upload(self):
+    def test_manual_stages_to_api_inbox_after_lis_rss_commit(self):
         result, events, finalize_mock = self.run_process_article(
             lis_rss_ok=True, archive_source="manual", summary=self.normal_summary
         )
         self.assertTrue(result["success"])
-        self.assertEqual(events, ["finalize", "upload"])
+        self.assertEqual(events, ["upload", "finalize"])
+        finalize_mock.assert_called_once()
+        self.assertEqual(finalize_mock.call_args.args[3], "api")
+        target = self.staging / "api" / "2026-11-26" / "101.pdf"
+        self.assertTrue(target.is_file())
+        self.assertEqual(target.read_bytes(), b"%PDF-1.4 test")
+        self.assertFalse((self.staging / "daily" / "2026-11-26" / "101.pdf").exists())
+        self.assertFalse(self.pdf_path.exists())
+
+    def test_manual_deletes_when_lis_rss_fails(self):
+        result, events, finalize_mock = self.run_process_article(
+            lis_rss_ok=False, archive_source="manual", summary=self.normal_summary
+        )
+        self.assertTrue(result["success"])
+        self.assertEqual(events, ["upload", "finalize"])
+        finalize_mock.assert_called_once()
+        self.assertEqual(finalize_mock.call_args.args[3], "manual")
+        self.assertFalse(self.pdf_path.exists())
+        self.assertFalse(self.staging.exists())
+
+    def test_manual_deletes_when_lis_rss_disabled(self):
+        self.config["summary_upload"] = {"lis_rss": {"enabled": False}}
+        result, events, finalize_mock = self.run_process_article(
+            lis_rss_ok=True, archive_source="manual", summary=self.normal_summary
+        )
+        self.assertTrue(result["success"])
+        self.assertEqual(events, ["upload", "finalize"])
         finalize_mock.assert_called_once()
         self.assertEqual(finalize_mock.call_args.args[3], "manual")
         self.assertFalse(self.pdf_path.exists())

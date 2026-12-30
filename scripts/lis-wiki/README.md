@@ -17,21 +17,26 @@
 
 ```
 paper-pdf-summary/pdf_staging/
-├── daily/2026-11-26/12345.pdf   # 每日 cron 自动产生，会进入 wiki
+├── daily/2026-11-26/12345.pdf   # 每日 cron 自动产生，进入 wiki
+├── api/2026-11-26/12347.pdf     # 手动/API 总结收件箱，按同一同步集合入库或自动清理
 ├── history/12346.pdf            # 可选，历史 PDF 补下载脚本可放这里
-└── manual/...                   # 手动/API 路径，明确忽略
+└── manual/...                   # 遗留目录，明确忽略
 ```
 
-- **只有每日 cron 的文献进入 LIS-WIKI**。手动 `--title`、API `/process` 的 PDF
-  在摘要成功后由 `paper-pdf-summary` 直接删除，不会写入暂存区。
-- 每日 cron 只有在 LIS-RSS 数据库提交成功（`ai_summary` 已落库）后，才把 PDF
-  移入 `pdf_staging/daily/<YYYY-MM-DD>/<article_id>.pdf`。
+- **每日 cron 与成功写库的手动/API 总结都会进入 LIS-WIKI**：每日 cron 的 PDF
+  进入 `daily/`；手动 `--title --id` 与 API `/process`（有效 `id`）的 PDF 进入
+  `api/` 收件箱。两条路径都必须在 LIS-RSS 数据库提交成功（`ai_summary` 已落库）
+  后才归档；未写库、LIS-RSS 推送关闭或没有 `id` 的 PDF 仍由 `paper-pdf-summary`
+  立即删除。
+- 同步脚本对 `api/` 收件箱按同一同步集合判定：命中则入库并删除暂存 PDF；
+  被策略确定性拒绝（黑名单 / 不在同步集合 / 上游无此文章）的 PDF 自动清理，
+  无需人工删除。
 - 期刊白名单分为两份：无条件白名单 `scripts/lis-wiki/journals_list.yaml`（命中即同步，
   不论 `ai_summary`）；摘要白名单 `scripts/lis-wiki/journals_summary_list.yaml`
   （命中且 `ai_summary` 非空才同步）。
-- 每日同步仍以暂存 PDF 为驱动；如果某篇 PDF 既不在无条件白名单，又不满足
-  「摘要白名单 + `ai_summary` 非空」，会跳过并保留源文件，计入 `out_of_scope`，
-  不会误删。
+- 每日同步对 `daily/` 仍以暂存 PDF 为驱动；如果某篇 PDF 既不在无条件白名单，
+  又不满足「摘要白名单 + `ai_summary` 非空」，会跳过并保留源文件（`out_of_scope`）；
+  `api/` 收件箱中的同类拒绝文件会自动清理并计入 `cleaned`，避免无人值守堆积。
 - 同步脚本按 `str(articles.id).strip()` 作为 `article_tasks.article_id`，不截断、
   不改写前导字符。
 - PDF 先复制到 wiki 目标目录的临时文件，校验大小和 SHA-256 后 `os.replace`
@@ -86,14 +91,16 @@ cp .env.example .env
 /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py
 ```
 
-不带 `--date` 时（定时任务的默认调用方式）先补扫 `pdf_staging/daily/` 下所有
-仍有 PDF 的历史日期目录，再处理今天；每个日期目录按文件名顺序最多处理
-`SYNC_BATCH_SIZE` 个需要写入的 PDF（已同步无变化的文件不占配额）。这样某天
-超过单次上限、或 12:00 之后才落盘的 PDF 会在后续运行中继续消化，不会永久留在
-当天目录。只处理今天可加 `--no-catch-up`。
+不带 `--date` 时（定时任务的默认调用方式）会补扫 `pdf_staging/daily/` 与
+`pdf_staging/api/` 下所有仍有 PDF 的历史日期目录，再处理今天；每个日期目录按文件名
+顺序最多处理 `SYNC_BATCH_SIZE` 个需要写入的 PDF（已同步无变化的文件不占配额）。
+因此无论手动/API 总结在一天中的哪个时刻完成（即使晚于当日最后一次 cron），
+后续任意一次定时运行都能补扫并流转，不会永久留在当天目录。只处理今天可加
+`--no-catch-up`。
 
 无条件白名单文章有 PDF 时会正常入库，即使 `ai_summary` 为空；摘要白名单文章
-需 `ai_summary` 非空才入库；不满足任一条件的 PDF 会跳过并保留源文件。
+需 `ai_summary` 非空才入库；不满足任一条件的 PDF 在 `daily/` 跳过并保留源文件，
+在 `api/` 收件箱则自动清理。
 
 手动补某一天：
 
@@ -103,7 +110,7 @@ cp .env.example .env
 
 `--date` 只处理该日期目录，不会补扫其它日期。
 
-只同步指定 ID（仍从 `--date` 对应的 daily 目录读取）：
+只同步指定 ID（从 `--date` 对应的 `daily/` 或 `api/` 目录读取，优先 daily）：
 
 ```bash
 /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py --date 2026-11-26 --ids 12345,12346
@@ -124,7 +131,10 @@ cp .env.example .env
 - 摘要白名单文章：只有 `ai_summary` 非空才纳入；
 - 两份名单都不命中、或命中摘要白名单但无摘要的文章：不纳入；
 - 有暂存 PDF：复制并按 `status='pending'` 入库；
-- 无 PDF：`pdf_filename=NULL`、`source_sha256=NULL`、`status='awaiting_pdf'`。
+- 无 PDF：`pdf_filename=NULL`、`source_sha256=NULL`、`status='awaiting_pdf'`；
+- 暂存索引同时扫描 `daily/`、`api/`、`history/`；补录后自动清理 `api/` 收件箱中被
+  黑名单、同步集合拒绝或上游已不存在的 PDF（`cleaned`，上游不存在另计 `failed`）；
+  数据库读取失败等瞬时异常保留文件，等后续同步重试。
 
 可调整单批条数：
 
@@ -150,15 +160,19 @@ cp .env.example .env
 ## 定时任务
 
 每日摘要任务 07:00 启动，`max_runtime_minutes=180`，最后一篇可能到 10:15 左右
-结束。建议 10:30 同步一次，12:00 再兜底一次：
+结束。建议 10:30 同步一次，12:00 再兜底一次；为了让白天/晚间完成的手动 API 总结
+当天尽快流转，建议再安排 18:00、22:00 两次（不带 `--date`，自动补扫）：
 
 ```cron
 30 10 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py >> sync.log 2>&1
 0 12 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py >> sync.log 2>&1
 0 13 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py --backfill-history >> sync.log 2>&1
+0 18 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py >> sync.log 2>&1
+0 22 * * * cd /opt/lis-rss-daily/scripts/lis-wiki && /opt/lis-rss-daily/lis-rss/bin/python sync_to_wiki.py >> sync.log 2>&1
 ```
 
-12:00 的重复执行是幂等的，并会继续补扫当天以及之前仍未清空的 daily 目录。
+12:00 及之后的重复执行是幂等的，并会继续补扫当天以及之前仍未清空的 `daily/` 与
+`api/` 目录。即使不加 18:00/22:00 两条，次日 10:30 的补扫也会兜底，不会遗漏。
 
 13:00 的 `--backfill-history` 用于兜底：每日增量同步只处理有暂存 PDF 的文章，
 命中白名单但尚未下载 PDF 的新增文章不会被每日任务迁移。该任务全量扫描同步集合，

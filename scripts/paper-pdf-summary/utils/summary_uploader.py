@@ -77,6 +77,30 @@ def get_env_bool(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
+def lis_rss_committed(
+    upload_results: Optional[Dict],
+    config: Dict,
+    skip_lis_rss: bool = False,
+) -> bool:
+    """
+    判断本次上传是否真正把 ai_summary 写入了 LIS-RSS。
+
+    只有真正写库成功，才允许把 PDF 交接给 LIS-WIKI 收件箱：
+    - skip_lis_rss（无文章 ID）不算；
+    - 被 _skipped 标记或返回非 True 不算；
+    - upload_to_lis_rss 在 summary_upload.lis_rss.enabled=false 时会返回 True
+      但并未调用 LIS-RSS API，需要单独排除。
+    """
+    if skip_lis_rss or not isinstance(upload_results, dict):
+        return False
+    if 'lis_rss' in (upload_results.get('_skipped') or []):
+        return False
+    if upload_results.get('lis_rss') is not True:
+        return False
+    lis_rss_cfg = (config.get('summary_upload') or {}).get('lis_rss') or {}
+    return bool(lis_rss_cfg.get('enabled', True))
+
+
 async def upload_to_hiagent_rag(md_path: str, config: Dict, delete_md: bool = True, enabled_override: Optional[bool] = None) -> bool:
     print(f"\n{'='*60}")
     print(f"  [子系统1/3] HiAgent RAG知识库上传")

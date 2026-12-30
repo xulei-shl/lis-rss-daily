@@ -54,6 +54,48 @@ class PdfArchiveTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"%PDF-1.4 new")
         self.assertFalse(source.exists())
 
+    def test_api_moves_pdf_to_inbox(self):
+        source = self.make_pdf()
+        target = finalize_pdf(str(source), 123, "2026-11-26", "api", self.config)
+        self.assertIsNotNone(target)
+        self.assertFalse(source.exists())
+        self.assertEqual(target, self.staging / "api" / "2026-11-26" / "123.pdf")
+        self.assertEqual(target.read_bytes(), b"%PDF-1.4 test")
+        self.assertFalse((self.staging / "daily").exists())
+
+    def test_api_purges_stale_copies_of_same_article(self):
+        stale = self.staging / "api" / "2026-11-20" / "123.pdf"
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"%PDF-1.4 old")
+        other = self.staging / "api" / "2026-11-20" / "999.pdf"
+        other.write_bytes(b"%PDF-1.4 other")
+        daily_other = self.staging / "daily" / "2026-11-20" / "123.pdf"
+        daily_other.parent.mkdir(parents=True)
+        daily_other.write_bytes(b"%PDF-1.4 daily")
+
+        source = self.make_pdf(content=b"%PDF-1.4 new")
+        target = finalize_pdf(str(source), 123, "2026-11-26", "api", self.config)
+
+        self.assertEqual(target, self.staging / "api" / "2026-11-26" / "123.pdf")
+        self.assertFalse(stale.exists())
+        self.assertTrue(other.is_file())
+        self.assertTrue(daily_other.is_file())
+
+    def test_api_zero_article_id_deletes_pdf(self):
+        source = self.make_pdf()
+        result = finalize_pdf(str(source), 0, "2026-11-26", "api", self.config)
+        self.assertIsNone(result)
+        self.assertFalse(source.exists())
+        self.assertFalse(self.staging.exists())
+
+    def test_api_disabled_archive_deletes_pdf(self):
+        self.config["storage"]["archive_enabled"] = False
+        source = self.make_pdf()
+        result = finalize_pdf(str(source), 123, "2026-11-26", "api", self.config)
+        self.assertIsNone(result)
+        self.assertFalse(source.exists())
+        self.assertFalse(self.staging.exists())
+
     def test_manual_deletes_pdf(self):
         source = self.make_pdf()
         result = finalize_pdf(str(source), 123, "2026-11-26", "manual", self.config)

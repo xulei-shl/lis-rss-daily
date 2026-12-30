@@ -87,7 +87,7 @@ POST /process
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
 | `title` | `string` | **是** | — | 论文标题，用作 PDF 下载搜索关键词 |
-| `id` | `int` / `string` | 否 | `null` | LIS-RSS 文章 ID。只有正整数（或纯数字字符串）才回写对应文章；`null`/`0`/非数字字符串视为无 id，跳过 LIS-RSS，其他目标不受影响 |
+| `id` | `int` / `string` | 否 | `null` | LIS-RSS 文章 ID。只有正整数（或纯数字字符串）才回写对应文章；`null`/`0`/非数字字符串视为无 id，跳过 LIS-RSS，其他目标不受影响。有 id 且 LIS-RSS 写库成功时，PDF 会自动交接给 LIS-WIKI 收件箱 |
 | `push_wechat` | `bool` | 否 | `null` | 三态：`null` 沿用服务端配置（`config.yaml` 与 `PDF_SUMMARY_PUSH_WECHAT`）；`true` 强制推送；`false` **强制不推** |
 | `push_hiagent` | `bool` | 否 | `null` | 同上三态，作用于 HiAgent RAG |
 | `push_memos` | `bool` | 否 | `null` | 同上三态，作用于 Memos |
@@ -121,7 +121,8 @@ POST /process
       "blinko": false,
       "wechat": false,
       "_skipped": ["blinko", "wechat"]
-    }
+    },
+    "pdf_handoff": "deleted"
   },
   "distribution": {
     "requested": ["hiagent_rag", "lis_rss", "memos"],
@@ -190,9 +191,11 @@ POST /process
 | `pdf_validate` | PDF 文件名与标题匹配校验 | `"success"` | `"failed"` |
 | `pdf_summary` | HiAgent 生成 AI 摘要 | `"success"` | `"failed"` |
 | `upload` | 推送原始结果（含 `_skipped`，保留兼容） | `object` | `{"error": "..."}` |
+| `pdf_handoff` | 摘要成功后工作 PDF 的去向：LIS-RSS 写库成功时移入 LIS-WIKI 收件箱 `pdf_staging/api/`，否则清理 | `"api"` / `"deleted"` | `"archive_failed"` / `"cleanup_failed"` |
 
 > 只有**失败**的阶段才写 `"failed"`；未走到的阶段**键不存在**。下载失败时 `stages` 为空对象 `{}`。
 > 判定成败请用顶层 `success` / `error_code`，不要遍历 `stages` 猜状态。
+> `pdf_handoff` 仅在进入 PDF 处理阶段后出现；`"api"` 表示已交接给 `sync_to_wiki.py`，随后由定时任务按白名单策略入库或自动清理，无需人工介入。
 
 ### `distribution` 推送结果（v2.0 新增，替代解析 `_skipped`）
 
@@ -622,8 +625,8 @@ summary_upload:
 storage:
   download_root: "download"   # PDF/MD 工作目录（按 YYYY-MM-DD 分子目录）
   logs_root: "logs"           # 任务结果落盘于 logs/tasks/<task_id>.json
-  archive_enabled: true       # 每日 cron 的 PDF 暂存开关
-  archive_root: "pdf_staging" # 暂存根目录，daily/<YYYY-MM-DD>/<article_id>.pdf
+  archive_enabled: true       # PDF 暂存/收件箱开关
+  archive_root: "pdf_staging" # 暂存根目录：daily/ 与 api/ 均按 <YYYY-MM-DD>/<article_id>.pdf 存放
 pdf_download:
   priority_scripts: [ ... ]   # 下载脚本优先级
   match_threshold: 0          # PDF 文件名匹配阈值（0 = 完全匹配）
@@ -633,8 +636,10 @@ pdf_summary:
 ```
 
 > `delete_pdf: false` 意味着摘要脚本不会删除 PDF。每日 cron 在 LIS-RSS 数据库提交成功后，
-> 把 PDF 移入 `pdf_staging/daily/<YYYY-MM-DD>/`，再由 `scripts/lis-wiki/sync_to_wiki.py`
-> 复制到 LIS-WIKI 并删除暂存文件；手动/API 路径仍会在摘要成功后立即删除 PDF。
+> 把 PDF 移入 `pdf_staging/daily/<YYYY-MM-DD>/`；手动/API 路径（有有效 `id` 且 LIS-RSS 写库成功）
+> 把 PDF 移入 `pdf_staging/api/<YYYY-MM-DD>/`（LIS-WIKI 收件箱）。两者都由
+> `scripts/lis-wiki/sync_to_wiki.py` 按白名单策略复制到 LIS-WIKI 并删除暂存文件；
+> 收件箱中被策略拒绝的 PDF 自动清理，未写库的手动/API PDF 仍立即删除。
 > 流水线失败的 PDF 处理由 `pdf_validator` 的 `delete_on_mismatch=True` 负责（校验不通过即删）。
 
 ---
@@ -782,7 +787,7 @@ if (result.success) {
 
 1. **耗时差异**: `/process` 通常 1-5 分钟；`/upload-text` 通常秒级
 2. **幂等性**: 相同标题（忽略大小写/首尾空白）的重复 `/process` 在途请求会去重，复用同一 `task_id`（响应头 `X-Deduplicated: true`）；任务终结后重复提交会重新执行；`/upload-text` 重复调用会重复分发
-3. **文件清理**: `/process` 属于手动/API 路径，PDF 在摘要成功后立即删除（`pdf_summary.delete_pdf` 为 `false`，由 `finalize_pdf(..., "manual", ...)` 清理）；每日 cron 的 PDF 在 LIS-RSS 数据库提交成功后移入 `pdf_staging/daily/`，再由 LIS-WIKI 同步脚本搬走。校验不通过的 PDF 由校验器即时删除；摘要 MD 按 `summary_upload.hiagent_rag.delete_md`（当前 `false`，即保留）处理；`/upload-text` 自动创建临时文件，分发后立即删除。任务结果 JSON 按 24 小时 TTL 清理
+3. **文件清理**: `pdf_summary.delete_pdf` 为 `false`，PDF 统一在上传之后处理：每日 cron 的 PDF 在 LIS-RSS 数据库提交成功后移入 `pdf_staging/daily/`；`/process`（手动/API）在有有效 `id` 且 LIS-RSS 实际写库成功时移入 `pdf_staging/api/` 收件箱，再由 LIS-WIKI 同步脚本按白名单策略入库或自动清理，否则立即删除（`finalize_pdf(..., "manual", ...)`）。`summary_upload.lis_rss.enabled=false` 或 `id` 无效都视为未写库。校验不通过的 PDF 由校验器即时删除；摘要 MD 按 `summary_upload.hiagent_rag.delete_md`（当前 `false`，即保留）处理；`/upload-text` 自动创建临时文件，分发后立即删除。任务结果 JSON 按 24 小时 TTL 清理
 4. **队列**: `/process` 排队串行处理，深度见 `/health` 的 `queue_size`；`/upload-text` 不排队
 5. **PDF 可得性**: 依赖知社科/万方/CNKI 可访问性，库外文献无法获取
 6. **结果保留**: 内存 5 分钟 / 落盘 24 小时（跨重启可查）；轮询超时**不等于**任务失败，服务端可能仍在跑，可用同一 `task_id` 复查

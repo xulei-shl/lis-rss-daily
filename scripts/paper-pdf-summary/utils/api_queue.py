@@ -12,7 +12,7 @@ from utils.pdf_downloader import load_config, create_download_directory, downloa
 from utils.pdf_validator import validate_and_cleanup
 from utils.pdf_summarizer import summarize_pdf
 from utils.pdf_archive import finalize_pdf
-from utils.summary_uploader import upload_all as parallel_upload, get_env_bool
+from utils.summary_uploader import upload_all as parallel_upload, get_env_bool, lis_rss_committed
 from utils.summary_error import contains_summary_error
 from utils.logger import DailyLogger
 import yaml
@@ -415,11 +415,9 @@ class QueueManager:
         result["md_path"] = str(md_path)
         result["md_content"] = md_content
 
-        # API/手动任务不进入 LIS-WIKI 同步范围，摘要成功后立即清理 PDF
-        await asyncio.to_thread(finalize_pdf, pdf_path, article_id, today, "manual", config)
-
         # 推送是独立副作用：无论成功、失败还是全部跳过，都不改变上面的 success 判定
         self._set_stage(task_id, "upload")
+        upload_results = None
         try:
             upload_results = await parallel_upload(
                 md_path=str(md_path),
@@ -438,6 +436,26 @@ class QueueManager:
         except Exception as e:
             result["stages"]["upload"] = {"error": str(e)}
             result["distribution"] = build_distribution({"error": str(e)})
+
+        # PDF 必须在上传之后处理：只有 ai_summary 已真正写入 LIS-RSS，才把 PDF 交接给
+        # LIS-WIKI 收件箱 pdf_staging/api/，由 sync_to_wiki.py 按白名单策略自动入库或清理；
+        # 未写库（无 id、lis_rss 关闭/失败/跳过）则维持清理，避免未落库的摘要进入 wiki。
+        committed = lis_rss_committed(upload_results, config, skip_lis_rss=skip_lis_rss)
+        handoff = "deleted"
+        try:
+            if committed:
+                target = await asyncio.to_thread(
+                    finalize_pdf, pdf_path, article_id, today, "api", config
+                )
+                handoff = "api" if target else "archive_failed"
+            else:
+                await asyncio.to_thread(
+                    finalize_pdf, pdf_path, article_id, today, "manual", config
+                )
+        except Exception as e:
+            handoff = "archive_failed" if committed else "cleanup_failed"
+            print(f"[警告] PDF 归档/清理失败: {e}")
+        result["stages"]["pdf_handoff"] = handoff
 
         result["success"] = pipeline_succeeded(result["stages"], md_content)
         if not result["success"]:
