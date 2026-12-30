@@ -12,7 +12,6 @@ import { buildWav, concatPcm, parseWav, prepareSpeechSegments } from './text.js'
 import type { TtsRequest, TtsResult } from './types.js';
 
 const log = logger.child({ module: 'tts-synthesize' });
-const MAX_CHARS = 1500;
 const MAX_PCM_BYTES = 32 * 1024 * 1024;
 
 export type SegmentSynthesizer = (
@@ -37,8 +36,8 @@ export async function synthesize(
   } = {}
 ): Promise<TtsResult> {
   const text = String(req.text || '').trim();
-  if (text.length < 1 || text.length > MAX_CHARS) {
-    throw new Error(`朗读文本长度需在 1–${MAX_CHARS} 字之间`);
+  if (text.length < 1) {
+    throw new Error('朗读文本为空');
   }
   const key = cacheKey(req, text);
   const dir = opts.cacheDir ?? ttsCacheDir();

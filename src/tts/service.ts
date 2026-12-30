@@ -20,7 +20,6 @@ import type { SummaryType } from '../api/daily-summary-repository.js';
 import type { TtsRequest, TtsResult } from './types.js';
 
 const log = logger.child({ module: 'tts-service' });
-const MAX_SPEECH_CHARS = 1500;
 
 export interface SummaryAudioOptions {
   userId: number;
@@ -46,8 +45,8 @@ export async function generateBroadcastText(userId: number, summaryContent: stri
     label: 'daily_summary_broadcast',
   });
   const text = cleanSpeechText(raw);
-  if (text.length < 1 || text.length > MAX_SPEECH_CHARS) {
-    throw new Error(`口播稿长度超限（${text.length} 字，允许 1–${MAX_SPEECH_CHARS} 字）`);
+  if (text.length < 1) {
+    throw new Error('口播稿为空');
   }
   return text;
 }
