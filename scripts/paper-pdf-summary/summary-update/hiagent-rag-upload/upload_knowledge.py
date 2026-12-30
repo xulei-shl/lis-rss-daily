@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -40,6 +41,59 @@ def parse_headless(value):
 def log_step(step: str):
     """输出分步日志，便于定位失败环节"""
     print(f"[步骤] {step}", flush=True)
+
+
+UPLOAD_ERROR_NOTIFICATION_SELECTOR = ".arco-notification, .arco-notification-right"
+QUOTA_EXCEEDED_PATTERN = r"dataset\s+count\s+quota\s+exceed"
+UPLOAD_ERROR_NOTIFICATION_PATTERNS = (
+    QUOTA_EXCEEDED_PATTERN,
+    r"请求参数异常",
+)
+
+
+class KnowledgeQuotaExceededError(RuntimeError):
+    """知识库文档数量达到配额上限。"""
+
+
+def make_upload_error(error_text: str) -> Exception:
+    """按通知内容区分配额上限与其他上传错误。"""
+    if re.search(QUOTA_EXCEEDED_PATTERN, error_text, re.IGNORECASE):
+        return KnowledgeQuotaExceededError(
+            "知识库文档数量已达 1000 条上限，请清理知识库后再上传"
+            "（dataset count quota exceed）"
+        )
+    return RuntimeError(f"HiAgent RAG上传被拒绝: {error_text}")
+
+
+def get_upload_error_notification(page) -> str:
+    """读取页面上的上传错误通知，返回规范化后的提示文本。"""
+    notifications = page.locator(UPLOAD_ERROR_NOTIFICATION_SELECTOR)
+    for i in range(notifications.count()):
+        notice = notifications.nth(i)
+        try:
+            if not notice.is_visible():
+                continue
+            text = " ".join(notice.inner_text().split())
+        except Exception:
+            continue
+        if text and any(
+            re.search(pattern, text, re.IGNORECASE)
+            for pattern in UPLOAD_ERROR_NOTIFICATION_PATTERNS
+        ):
+            return text
+    return ""
+
+
+def wait_for_upload_error_notification(page, wait_seconds: float = 2.0) -> None:
+    """在等待界面响应时捕获错误通知，避免服务端拒绝被误判为上传成功。"""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        error_text = get_upload_error_notification(page)
+        if error_text:
+            raise make_upload_error(error_text)
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.2)
 
 
 def parse_args():
@@ -307,7 +361,7 @@ def upload_to_knowledge(file_path: str, headless: bool = True, auto_export: bool
             log_step("点击下一步")
             next_button = page.locator('button:has-text("下一步"):visible').first
             next_button.click(timeout=30000)
-            time.sleep(2)
+            wait_for_upload_error_notification(page, wait_seconds=2.0)
 
             # 下一步后的最终确认：优先在当前可见弹窗/页面内查找
             log_step("点击最终确定")
@@ -317,7 +371,7 @@ def upload_to_knowledge(file_path: str, headless: bool = True, auto_export: bool
             else:
                 confirm_button.click(timeout=30000)
 
-            time.sleep(1)
+            wait_for_upload_error_notification(page, wait_seconds=1.0)
 
             log_step("上传成功完成")
 

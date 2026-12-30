@@ -129,13 +129,19 @@ async def upload_to_hiagent_rag(md_path: str, config: Dict, delete_md: bool = Tr
             if len(output) > 500:
                 print(f"[输出] ... (总计 {len(output)} 字符)")
 
-        # 检查成功标志
-        if re.search(r'成功|success|完成', output, re.IGNORECASE):
+        # 以脚本退出码和最终成功标志为准，不能匹配过程中的“上传完成（100%）”
+        if return_code == 0 and '任务完成' in output:
             print(f"[成功] HiAgent RAG上传完成")
             return True
-        else:
-            print(f"[失败] HiAgent RAG上传失败")
-            return False
+        failure_lines = [
+            line.strip()
+            for line in output.splitlines()
+            if '任务失败' in line or '上传过程中出错' in line
+        ]
+        if failure_lines:
+            print(f"[错误] {failure_lines[-1]}")
+        print(f"[失败] HiAgent RAG上传失败")
+        return False
 
     except subprocess.TimeoutExpired:
         print(f"[错误] HiAgent RAG上传超时")
