@@ -234,7 +234,7 @@ export interface DailyAudioShareData {
 }
 
 /**
- * 格式化每日音频分享链接消息（与音频附件一起推送）
+ * 格式化每日音频分享链接消息（在线收听链接，附件可选）
  */
 export function formatDailyAudioShareMessage(data: DailyAudioShareData): string {
   const typeLabels: Record<string, string> = {

@@ -55,6 +55,8 @@ export interface Config {
   dailySummarySchedule: string;
   dailySummaryTypes: string[];
   dailySummaryUserId: number;
+  /** 每日音频是否在在线收听链接之外再推送音频附件（默认关闭） */
+  dailyAudioAttachmentEnabled: boolean;
 
   // Local TTS (daily summary audio)
   ttsEnabled: boolean;
@@ -326,6 +328,7 @@ function getConfig(): Config {
     dailySummarySchedule: process.env.DAILY_SUMMARY_SCHEDULE || '0 7 * * *',
     dailySummaryTypes: (process.env.DAILY_SUMMARY_TYPES || 'journal,blog_news,journal_all').split(','),
     dailySummaryUserId: intEnv(process.env.DAILY_SUMMARY_USER_ID, 1, 1),
+    dailyAudioAttachmentEnabled: process.env.DAILY_SUMMARY_AUDIO_ATTACHMENT_ENABLED === 'true',
 
     // Local TTS (每日总结语音版，默认关闭，显式开启后才生成)
     ttsEnabled: process.env.DAILY_SUMMARY_TTS_ENABLED === 'true',

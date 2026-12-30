@@ -84,7 +84,7 @@ export const PUSH_TYPE_DEFINITIONS = [
     tagClass: 'daily-audio',
     telegramKey: 'dailyAudio',
     column: 'daily_audio',
-    // 音频附件仅通过企业微信推送，默认不开启，避免影响已有 webhook
+    // 每日音频仅通过企业微信推送，默认不开启；还需对应总结文本推送类型同时开启
     defaultEnabled: false,
     channel: 'wechat',
   },

@@ -219,6 +219,32 @@ export function getWebhooksForPushType(pushType: PushType): WeChatWebhook[] {
   return config.webhooks.filter((w) => w.enabled && w.push_types[pushType]);
 }
 
+/**
+ * 每日音频类型对应的文本推送类型：音频推送除 daily_audio 外，
+ * 还要求 webhook 开启了对应总结类型的文本推送（任一满足即可）。
+ */
+const DAILY_AUDIO_TEXT_PUSH_TYPES: Record<string, PushType[]> = {
+  journal: ['daily_summary_journal'],
+  blog_news: ['daily_summary_blog_news'],
+  journal_all: ['journal_all'],
+  insights: ['insights'],
+  all: ['daily_summary_journal', 'daily_summary_blog_news'],
+};
+
+/**
+ * 获取可接收指定类型每日音频的 webhook：
+ * 需同时启用 webhook、开启 daily_audio，并开启对应的文本推送类型。
+ */
+export function getWebhooksForDailyAudioType(type: string): WeChatWebhook[] {
+  const requiredTextTypes = DAILY_AUDIO_TEXT_PUSH_TYPES[type];
+  const config = loadConfig();
+  return config.webhooks.filter((w) => {
+    if (!w.enabled || !w.push_types.daily_audio) return false;
+    if (!requiredTextTypes || requiredTextTypes.length === 0) return true;
+    return requiredTextTypes.some((textType) => w.push_types[textType]);
+  });
+}
+
 export function getWebhooksForDailySummaryType(type: 'journal' | 'blog_news' | 'all'): WeChatWebhook[] {
   if (type === 'journal') {
     return getWebhooksForPushType('daily_summary_journal');

@@ -23,7 +23,9 @@ import {
   type NewArticleData,
   type PdfSummaryData,
 } from './formatters.js';
+import { config } from '../config.js';
 import {
+  getWebhooksForDailyAudioType,
   getWebhooksForDailySummaryType,
   getWebhooksForPushType,
   getWeChatWebhooks,
@@ -121,8 +123,8 @@ class WeChatNotifier {
   }
 
   /**
-   * 发送每日总结音频附件到所有配置了 daily_audio 的 webhook。
-   * 传入 share 时先推送公开分享链接消息，再推送音频附件（企业微信文件消息无法带文案）。
+   * 发送每日总结音频到所有同时配置了 daily_audio 与对应总结文本推送类型的 webhook。
+   * 默认只推送公开分享链接消息；DAILY_SUMMARY_AUDIO_ATTACHMENT_ENABLED=true 时才额外推送音频附件。
    * 独立于文本推送；上传失败或文件过大时不抛错，仅返回是否至少成功送达一项。
    */
   async sendDailyAudio(
@@ -137,23 +139,25 @@ class WeChatNotifier {
       log.info({ userId, date, type }, 'Skipping duplicate daily audio send');
       return false;
     }
-    const webhooks = getWebhooksForPushType('daily_audio');
+    const webhooks = getWebhooksForDailyAudioType(type);
     if (webhooks.length === 0) return false;
 
     let buffer: Buffer | null = null;
     const filename = `daily-summary-${date}-${type}${path.extname(filePath) || '.wav'}`;
-    try {
-      const stat = await fs.promises.stat(filePath);
-      if (stat.size > MAX_FILE_BYTES) {
-        log.error({ filePath, size: stat.size }, 'Daily audio file exceeds WeChat 20MB limit');
-      } else {
-        buffer = await fs.promises.readFile(filePath);
+    if (config.dailyAudioAttachmentEnabled) {
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (stat.size > MAX_FILE_BYTES) {
+          log.error({ filePath, size: stat.size }, 'Daily audio file exceeds WeChat 20MB limit');
+        } else {
+          buffer = await fs.promises.readFile(filePath);
+        }
+      } catch (error) {
+        log.error(
+          { userId, date, type, filePath, error: error instanceof Error ? error.message : String(error) },
+          'Failed to read daily audio file'
+        );
       }
-    } catch (error) {
-      log.error(
-        { userId, date, type, filePath, error: error instanceof Error ? error.message : String(error) },
-        'Failed to read daily audio file'
-      );
     }
 
     const shareMessage = share?.url
@@ -205,8 +209,7 @@ class WeChatNotifier {
       }
     }
 
-    if (buffer) return fileSuccessCount > 0 || linkSuccessCount > 0;
-    return linkSuccessCount > 0;
+    return (buffer ? fileSuccessCount > 0 : false) || linkSuccessCount > 0;
   }
 
   /**
