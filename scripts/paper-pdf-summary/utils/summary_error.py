@@ -10,6 +10,13 @@ API 链路（utils/api_queue.py）与 CLI 链路（main.py）共用这里的模�
 import re
 from typing import Optional
 
+# HiAgent agent 本身执行失败（工具未授权 / 入参错误 / 网络异常），返回的不是摘要。
+# 错误信息会附带 tool 调用异常和请求详情，长度可能超过 200 字，因此不受 max_length 限制。
+FATAL_SUMMARY_ERROR_PATTERNS = [
+    r'agent\s*执行出错',
+    r'执行出错.*(?:工具未授权|入参错误|网络异常)',
+]
+
 # 摘要 MD 内容中的错误特征
 SUMMARY_ERROR_PATTERNS = [
     r'无法完成',
@@ -27,9 +34,6 @@ SUMMARY_ERROR_PATTERNS = [
     r'对不起.*?无法.*?',
     r'请求异常',
     r'稍后重试',
-    # HiAgent agent 本身执行失败（工具未授权 / 入参错误 / 网络异常），返回的不是摘要
-    r'agent\s*执行出错',
-    r'执行出错.*(?:工具未授权|入参错误|网络异常)',
 ]
 
 
@@ -46,6 +50,8 @@ def contains_summary_error(md_content: Optional[str], max_length: Optional[int] 
     """
     if not md_content:
         return False
+    if any(re.search(p, md_content, re.IGNORECASE) for p in FATAL_SUMMARY_ERROR_PATTERNS):
+        return True
     if max_length is not None and len(md_content) >= max_length:
         return False
     return any(re.search(p, md_content, re.IGNORECASE) for p in SUMMARY_ERROR_PATTERNS)

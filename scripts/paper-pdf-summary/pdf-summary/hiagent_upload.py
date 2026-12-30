@@ -21,7 +21,10 @@ ERROR_PREFIX_PATTERNS = [
     r"抱歉，",
     r"出错了",
     r"请求异常",
-    # HiAgent agent 本身执行失败（工具未授权 / 入参错误 / 网络异常），返回的不是摘要
+]
+# HiAgent agent 本身执行失败（工具未授权 / 入参错误 / 网络异常），返回的不是摘要。
+# 错误信息会附带 tool 调用异常和请求详情，长度可能超过 200 字，不能受短消息长度限制。
+FATAL_ERROR_PATTERNS = [
     r"agent\s*执行出错",
     r"执行出错.*(?:工具未授权|入参错误|网络异常)",
 ]
@@ -39,6 +42,19 @@ RESULT_SELECTORS = [
     '.message-text',
     '.msg-content',
 ]
+
+
+def is_error_result(result: str) -> bool:
+    """判断 HiAgent 返回内容是否为错误信息。"""
+    if not result:
+        return False
+    text = result.strip()
+    if any(re.search(p, text, re.IGNORECASE) for p in FATAL_ERROR_PATTERNS):
+        return True
+    # 仅当结果较短（<200字）且以错误关键词开头时才判定为错误，避免正常摘要中包含这些词被误杀
+    return len(text) < 200 and any(
+        re.match(p, text, re.IGNORECASE) for p in ERROR_PREFIX_PATTERNS
+    )
 
 
 async def main(pdf_path: str, md_path: str = None, headless: bool = True, delete_pdf: bool = True):
@@ -185,14 +201,7 @@ async def main(pdf_path: str, md_path: str = None, headless: bool = True, delete
 
             result_length = len(result) if result else 0
 
-            # 仅当结果较短（<200字）且以错误关键词开头时才判定为错误
-            # 避免正常摘要中包含这些词被误杀
-            has_error = (
-                result
-                and result_length < 200
-                and any(re.match(p, result.strip(), re.IGNORECASE) for p in ERROR_PREFIX_PATTERNS)
-            )
-            if has_error:
+            if is_error_result(result):
                 error_msg = "检测到错误内容"
                 await browser.close()
                 print(json.dumps({"status": "error", "message": error_msg}))

@@ -130,6 +130,25 @@ class ProcessArticleArchiveTests(unittest.TestCase):
         self.assertFalse(self.pdf_path.exists())
         self.assertFalse(self.md_path.exists())
 
+    def test_long_agent_error_deletes_pdf_without_upload(self):
+        self.md_path.write_text(
+            "agent 执行出错，可能是因为工具未授权、入参错误或者网络异常。错误信息: "
+            "tool browser_basic execution failed: error: response status code 400, body: "
+            '{"code":"BadRequest","msg":"400 Client Error: Bad Request for url: '
+            'https://hiagent.library.sh.cn/api/proxy/down?Action=Downl...',
+            encoding="utf-8",
+        )
+
+        def error_summary(pdf_path, config):
+            return str(self.md_path)
+
+        result, events, finalize_mock = self.run_process_article(summary=error_summary)
+        self.assertFalse(result["success"])
+        self.assertEqual(events, [])
+        finalize_mock.assert_not_called()
+        self.assertFalse(self.pdf_path.exists())
+        self.assertFalse(self.md_path.exists())
+
 
 class SummaryOnlyArchiveTests(unittest.TestCase):
     def test_summary_only_manual_deletes_pdf(self):
