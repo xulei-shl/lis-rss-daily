@@ -20,6 +20,7 @@ import {
 import { filterArticle, type FilterInput } from './filter.js';
 import { processArticle } from './pipeline.js';
 import { generateNormalizedTitle } from './utils/title.js';
+import { findDuplicateArticleByTitle } from './utils/article-dedupe.js';
 import type { JournalInfo, CrawlResult, SpiderResult, CrawledArticle } from './spiders/types.js';
 import { intEnv } from './utils/env.js';
 
@@ -363,36 +364,14 @@ export class JournalScheduler extends BaseScheduler {
         // 生成规范化标题用于去重
         const titleNormalized = generateNormalizedTitle(article.title);
 
-        // 检查标题是否已存在（标题去重）
-        if (titleNormalized) {
-          const existing = await db
-            .selectFrom('articles')
-            .where('title_normalized', '=', titleNormalized)
-            .select('id')
-            .executeTakeFirst();
-
-          if (existing) {
-            log.debug(
-              { url: article.url, title: article.title, existingId: existing.id, journalId },
-              'Article title already exists, skipping'
-            );
-            continue;
-          }
-
-          // Also check rejected_articles archive (articles cleaned up by auto-cleanup)
-          const rejectedExists = await db
-            .selectFrom('rejected_articles')
-            .where('title_normalized', '=', titleNormalized)
-            .select('id')
-            .executeTakeFirst();
-
-          if (rejectedExists) {
-            log.debug(
-              { url: article.url, title: article.title, journalId },
-              'Article title exists in rejected_articles (previously rejected and cleaned up), skipping'
-            );
-            continue;
-          }
+        // 检查标题是否已存在（标题去重，含近似标题）
+        const duplicate = await findDuplicateArticleByTitle(db, article.title);
+        if (duplicate) {
+          log.debug(
+            { url: article.url, title: article.title, journalId, duplicateId: duplicate.id, duplicateTable: duplicate.table, similarity: duplicate.similarity },
+            'Article title already exists, skipping'
+          );
+          continue;
         }
 
         // 插入新文章

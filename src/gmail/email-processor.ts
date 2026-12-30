@@ -1,6 +1,7 @@
 import { getDb } from '../db.js';
 import { logger } from '../logger.js';
 import { generateNormalizedTitle } from '../utils/title.js';
+import { findDuplicateArticleByTitle } from '../utils/article-dedupe.js';
 import { filterArticle, type FilterInput } from '../filter.js';
 import { processArticle } from '../pipeline.js';
 import { config } from '../config.js';
@@ -153,24 +154,8 @@ export async function processEmailSource(source: EmailSourceConfig): Promise<Ema
             const titleNormalized = generateNormalizedTitle(article.title);
             const title = article.title;
 
-            if (titleNormalized) {
-              const existing = await db
-                .selectFrom('articles')
-                .where('title_normalized', '=', titleNormalized)
-                .select('id')
-                .executeTakeFirst();
-
-              if (existing) continue;
-
-              // Also check rejected_articles archive (articles cleaned up by auto-cleanup)
-              const rejectedExists = await db
-                .selectFrom('rejected_articles')
-                .where('title_normalized', '=', titleNormalized)
-                .select('id')
-                .executeTakeFirst();
-
-              if (rejectedExists) continue;
-            }
+            const duplicate = await findDuplicateArticleByTitle(db, title);
+            if (duplicate) continue;
 
             const content = article.content ?? '';
             const url = article.url || email.messageId;

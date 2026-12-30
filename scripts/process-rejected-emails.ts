@@ -19,6 +19,7 @@ import { filterArticle, type FilterInput } from '../src/filter.js';
 import { processArticle } from '../src/pipeline.js';
 import { parseLLMJSON } from '../src/utils/llm-json-parser.js';
 import { generateNormalizedTitle } from '../src/utils/title.js';
+import { findDuplicateArticleByTitle } from '../src/utils/article-dedupe.js';
 import { buildPromptVariables } from '../src/api/prompt-variable-builder.js';
 import { resolveSystemPrompt } from '../src/api/system-prompts.js';
 import { logger } from '../src/logger.js';
@@ -206,18 +207,11 @@ async function insertParsedArticle(
     const titleNormalized = generateNormalizedTitle(article.title);
     const title = article.title;
 
-    // 检查是否已存在
-    if (titleNormalized) {
-      const existing = await db
-        .selectFrom('articles')
-        .where('title_normalized', '=', titleNormalized)
-        .select('id')
-        .executeTakeFirst();
-
-      if (existing) {
-        log.info({ title: title.substring(0, 60), existingId: existing.id }, 'Article already exists, skipping');
-        return null;
-      }
+    // 检查是否已存在（精确 + 近似标题）
+    const duplicate = await findDuplicateArticleByTitle(db, title);
+    if (duplicate) {
+      log.info({ title: title.substring(0, 60), existingId: duplicate.id }, 'Article already exists, skipping');
+      return null;
     }
 
     const content = article.content || '';
@@ -262,17 +256,10 @@ async function insertSingleArticle(
   url: string
 ): Promise<number | null> {
   const titleNormalized = generateNormalizedTitle(title);
-  if (titleNormalized) {
-    const existing = await db
-      .selectFrom('articles')
-      .where('title_normalized', '=', titleNormalized)
-      .select('id')
-      .executeTakeFirst();
-
-    if (existing) {
-      log.info({ title: title.substring(0, 60), existingId: existing.id }, 'Article already exists, skipping');
-      return null;
-    }
+  const duplicate = await findDuplicateArticleByTitle(db, title);
+  if (duplicate) {
+    log.info({ title: title.substring(0, 60), existingId: duplicate.id }, 'Article already exists, skipping');
+    return null;
   }
 
   const result = await db

@@ -13,6 +13,7 @@ import { runWebScraper, parseScrapedDate } from './spiders/web-scraper-runner.js
 import { filterArticle, type FilterInput } from './filter.js';
 import { processArticle } from './pipeline.js';
 import { generateNormalizedTitle } from './utils/title.js';
+import { findDuplicateArticleByTitle } from './utils/article-dedupe.js';
 import {
   getActiveWebSources,
   getWebSourceById,
@@ -284,36 +285,14 @@ export class WebScheduler extends BaseScheduler {
         // 生成规范化标题用于去重
         const titleNormalized = generateNormalizedTitle(article.title);
 
-        // 检查标题是否已存在（标题去重）
-        if (titleNormalized) {
-          const existing = await db
-            .selectFrom('articles')
-            .where('title_normalized', '=', titleNormalized)
-            .select('id')
-            .executeTakeFirst();
-
-          if (existing) {
-            log.debug(
-              { title: article.title, link: article.link, existingId: existing.id, sourceId: source.id },
-              'Article title already exists, skipping'
-            );
-            continue;
-          }
-
-          // Also check rejected_articles archive
-          const rejectedExists = await db
-            .selectFrom('rejected_articles')
-            .where('title_normalized', '=', titleNormalized)
-            .select('id')
-            .executeTakeFirst();
-
-          if (rejectedExists) {
-            log.debug(
-              { title: article.title, link: article.link, sourceId: source.id },
-              'Article title exists in rejected_articles, skipping'
-            );
-            continue;
-          }
+        // 检查标题是否已存在（标题去重，含近似标题）
+        const duplicate = await findDuplicateArticleByTitle(db, article.title);
+        if (duplicate) {
+          log.debug(
+            { title: article.title, link: article.link, sourceId: source.id, duplicateId: duplicate.id, duplicateTable: duplicate.table, similarity: duplicate.similarity },
+            'Article title already exists, skipping'
+          );
+          continue;
         }
 
         // 检查 URL 是否已存在

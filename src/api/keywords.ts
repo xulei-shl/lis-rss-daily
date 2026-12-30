@@ -7,6 +7,7 @@ import { getDb, type KeywordSubscriptionsSelection, type KeywordCrawlLogsSelecti
 import { logger } from '../logger.js';
 import { googleScholarSpider } from '../spiders/google-scholar-spider.js';
 import { generateNormalizedTitle } from '../utils/title.js';
+import { findDuplicateArticleByTitle } from '../utils/article-dedupe.js';
 import { filterArticle } from '../filter.js';
 import { processArticle } from '../pipeline.js';
 
@@ -444,27 +445,15 @@ async function saveArticles(
         continue;
       }
 
-      // 查重：title_normalized 查重（含 rejected_articles 归档表）
+      // 查重：标题查重（含 rejected_articles 归档表，含近似标题）
       const titleNormalized = generateNormalizedTitle(article.title);
-      const existingByTitle = titleNormalized ? await db
-        .selectFrom('articles')
-        .where('title_normalized', '=', titleNormalized)
-        .select('id')
-        .executeTakeFirst() : null;
+      const duplicateByTitle = await findDuplicateArticleByTitle(db, article.title);
 
-      if (existingByTitle) {
-        log.debug({ title: article.title }, 'Article already exists (title)');
-        continue;
-      }
-
-      const rejectedByTitle = titleNormalized ? await db
-        .selectFrom('rejected_articles')
-        .where('title_normalized', '=', titleNormalized)
-        .select('id')
-        .executeTakeFirst() : null;
-
-      if (rejectedByTitle) {
-        log.debug({ title: article.title }, 'Article title exists in rejected_articles (previously rejected and cleaned up), skipping');
+      if (duplicateByTitle) {
+        log.debug(
+          { title: article.title, duplicateId: duplicateByTitle.id, duplicateTable: duplicateByTitle.table, similarity: duplicateByTitle.similarity },
+          'Article title already exists, skipping'
+        );
         continue;
       }
 

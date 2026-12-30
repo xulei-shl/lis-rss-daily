@@ -11,6 +11,7 @@ import { logger } from '../logger.js';
 import type { RSSFeedItem } from '../rss-parser.js';
 import { toSimpleMarkdown } from '../utils/markdown.js';
 import { generateNormalizedTitle } from '../utils/title.js';
+import { findDuplicateArticleByTitle } from '../utils/article-dedupe.js';
 import { search, SearchMode } from '../vector/search.js';
 import { getUserTimezone, buildUtcRangeFromLocalDate } from './timezone.js';
 import { normalizeDateFields } from '../utils/datetime.js';
@@ -174,36 +175,14 @@ export async function saveArticles(
       // Generate normalized title for deduplication
       const titleNormalized = generateNormalizedTitle(item.title);
 
-      // Check if title already exists (title-based deduplication)
-      if (titleNormalized) {
-        const exists = await db
-          .selectFrom('articles')
-          .where('title_normalized', '=', titleNormalized)
-          .select('id')
-          .executeTakeFirst();
-
-        if (exists) {
-          log.debug(
-            { rssSourceId, title: item.title, url: item.link, existingId: exists.id },
-            'Article title already exists, skipping'
-          );
-          continue;
-        }
-
-        // Also check rejected_articles archive (articles cleaned up by auto-cleanup)
-        const rejectedExists = await db
-          .selectFrom('rejected_articles')
-          .where('title_normalized', '=', titleNormalized)
-          .select('id')
-          .executeTakeFirst();
-
-        if (rejectedExists) {
-          log.debug(
-            { rssSourceId, title: item.title, url: item.link },
-            'Article title exists in rejected_articles (previously rejected and cleaned up), skipping'
-          );
-          continue;
-        }
+      // Check for duplicate title (exact or near-duplicate) in articles/rejected_articles
+      const duplicate = await findDuplicateArticleByTitle(db, item.title);
+      if (duplicate) {
+        log.debug(
+          { rssSourceId, title: item.title, url: item.link, duplicateId: duplicate.id, duplicateTable: duplicate.table, similarity: duplicate.similarity },
+          'Article title already exists, skipping'
+        );
+        continue;
       }
 
       // Insert new article and return the inserted ID

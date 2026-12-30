@@ -1391,6 +1391,15 @@ CREATE INDEX IF NOT EXISTS idx_email_fetch_logs_created_at ON email_fetch_logs(c
     continue;
   }
 
+  // ============================================================
+  // 067: rejected_articles.title_normalized 索引（标题去重查询）
+  // ============================================================
+  if (file === '067_add_rejected_title_normalized_index.sql') {
+    db.exec(fs.readFileSync(fullPath, 'utf-8'));
+    console.log('      → Added rejected_articles.title_normalized index');
+    continue;
+  }
+
 	  // 其他迁移脚本已包含在 001_init.sql 中
 	  console.log('      → Skipped (included in 001_init.sql)');
       } catch (error) {
