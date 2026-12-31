@@ -246,7 +246,7 @@ export function formatDailyAudioShareMessage(data: DailyAudioShareData): string 
     insights: '洞察报告',
   };
 
-  let message = '# 🎧 每日总结语音已生成\n\n';
+  let message = '# 🎧 每日总结语音版\n\n';
   message += `**日期：** ${data.date}\n`;
   message += `**类型：** ${typeLabels[data.type] || data.type}\n`;
 
@@ -259,7 +259,7 @@ export function formatDailyAudioShareMessage(data: DailyAudioShareData): string 
   }
 
   message += `\n▶ [点击在线收听](${data.shareUrl})\n\n`;
-  message += '打开链接即可直接播放，无需登录。';
+  message += '打开链接即播放，内网环境。';
   return message;
 }
 
